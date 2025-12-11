@@ -1,0 +1,42 @@
+# Template file for 'freedownloadmanager'
+pkgname=freedownloadmanager
+version=6.37.0.7199
+revision=1
+archs="x86_64"
+hostmakedepends="curl"
+depends="ffmpeg gst-plugins-base1 libtorrent openssl xdg-utils"
+short_desc="Powerful modern download accelerator and organizer"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="custom:Freeware"
+homepage="https://www.freedownloadmanager.org"
+distfiles="http://debrepo.${pkgname}.org/pool/main/f/${pkgname}/${pkgname}_${version}_amd64.deb"
+checksum=7313eb2ba7096df50b17519049024df702f9eef093389db60bc63a6753b8fa60
+repository=nonfree
+restricted=yes
+noshlibprovides=yes
+noverifyrdeps=yes
+nostrip=yes
+
+do_install() {
+	vcopy opt .
+	vcopy usr .
+
+	# Create /usr/bin symlink
+	vmkdir usr/bin
+	ln -sf /opt/freedownloadmanager/fdm "${DESTDIR}/usr/bin/fdm"
+
+	# Install Icon symlink
+	vmkdir usr/share/icons/hicolor/256x256/apps
+	ln -sf /opt/freedownloadmanager/icon.png \
+		"${DESTDIR}/usr/share/icons/hicolor/256x256/apps/freedownloadmanager.png"
+
+	# Fix .desktop file
+	local _desktop="${DESTDIR}/usr/share/applications/freedownloadmanager.desktop"
+	sed -i 's|/opt/freedownloadmanager/icon.png|freedownloadmanager|g' "$_desktop"
+	sed -i 's|/opt/freedownloadmanager/fdm|/usr/bin/fdm|g' "$_desktop"
+	sed -i '/^Exec=/a StartupWMClass=fdm' "$_desktop"
+
+	# Bundle license file with the package
+	curl -sLO https://www.freedownloadmanager.org/privacy.htm
+	vlicense privacy.htm
+}
