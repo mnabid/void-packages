@@ -1,0 +1,42 @@
+# Template file for 'openbangla-keyboard'
+pkgname=openbangla-keyboard
+version=2.0.0.20261211
+revision=1
+_obk_commit=8589e03e36b215a3a3fdbb5266f6a34b0129e795
+_riti_commit=5179175a39c2470056073adf3eb03579a25d729e
+_khipro_commit=f4ef2771e3913a4994ffabdb589a65d3ec592623
+build_style=cmake
+configure_args="-DBIN_DIR=/usr/bin -DLIBEXECDIR=/usr/lib/openbangla-keyboard
+ -DENABLE_FCITX=$(vopt_if fcitx5 ON OFF) -DENABLE_IBUS=$(vopt_if ibus ON OFF)"
+hostmakedepends="cargo corrosion pkg-config qt5-host-tools qt5-qmake rust"
+makedepends="qt5-devel qt5-svg-devel libzstd-devel $(vopt_if fcitx5 libfcitx5-devel) $(vopt_if ibus ibus-devel)"
+depends="qt5-plugin-sqlite hicolor-icon-theme"
+short_desc="OpenSource, Unicode compliant Bengali Input Method"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="GPL-3.0-or-later"
+homepage="https://openbangla.github.io"
+distfiles="https://github.com/OpenBangla/OpenBangla-Keyboard/archive/${_obk_commit}.tar.gz>${pkgname}-${version}.tar.gz
+ https://github.com/OpenBangla/riti/archive/${_riti_commit}.tar.gz>riti-${_riti_commit}.tar.gz
+ https://github.com/rank-coder/khipro-m17n/archive/${_khipro_commit}.tar.gz>khipro-m17n-${_khipro_commit}.tar.gz"
+checksum="4ed91ea1b0cab8f478cb51cc8b082ee522506e71aa09dc97f0a80e0598b9952f
+ 4afe97efcbabe27f75366954037237fac3799f0feaa36f92925a9b7548e734f5
+ 690406aa8ff6e09b8a1915f50d2105006522a320cfefd792f44f7ec21081251f"
+
+build_options="fcitx5 ibus"
+build_options_default="fcitx5 ibus"
+desc_option_fcitx5="Enable Fcitx5 support"
+desc_option_ibus="Enable IBus support"
+
+do_extract() {
+	vsrcextract -C ${wrksrc} --strip-components=1 "${pkgname}-${version}.tar.gz"
+	# Extract the submodules directly into the expected path
+	find "${wrksrc}/src/engine/riti" -mindepth 1 -delete
+	vsrcextract -C "${wrksrc}/src/engine/riti" --strip-components=1 "riti-${_riti_commit}.tar.gz"
+	find "${wrksrc}/src/engine/riti/data/khipro-classic" -mindepth 1 -delete
+	vsrcextract -C "${wrksrc}/src/engine/riti/data/khipro-classic" --strip-components=1 "khipro-m17n-${_khipro_commit}.tar.gz"
+}
+
+pre_build() {
+	cd src/engine/riti
+	cargo fetch
+}
