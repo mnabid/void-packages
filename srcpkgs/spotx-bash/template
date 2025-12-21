@@ -1,0 +1,17 @@
+# Template file for 'spotx-bash'
+pkgname=spotx-bash
+version=0.0.20261217
+revision=1
+_commit=3d087c0fcf430b3bbdb7dd0380ea5d6cdadc91fa
+depends="bash curl perl unzip zip"
+short_desc="Block ads and logging in the Spotify desktop client"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT"
+homepage="https://github.com/SpotX-Official/SpotX-Bash"
+distfiles="${homepage}/archive/${_commit}.tar.gz>${pkgname}-${version}.tar.gz"
+checksum=82341cc9767fba16d4959ce3232ce361ed4f6bb14ed5894451ae63e912f39434
+
+do_install() {
+	vbin spotx.sh spotx
+	vlicense LICENSE
+}
