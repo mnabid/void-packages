@@ -1,0 +1,43 @@
+# Template file for 'antigravity'
+pkgname=antigravity
+version=2.41.0
+revision=1
+_buildver=4809739280973824
+archs="x86_64 aarch64"
+create_wrksrc=yes
+short_desc="Multi-agent orchestration platform"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="custom:LicenseRef-Google-Antigravity"
+homepage="https://antigravity.google/product/antigravity-2"
+repository=nonfree
+restricted=yes
+noshlibprovides=yes
+nostrip=yes
+
+_repo="https://storage.googleapis.com/antigravity-public/antigravity-hub"
+case "$XBPS_TARGET_MACHINE" in
+x86_64)
+	distfiles="${_repo}/${version}-${_buildver}/linux-x64/Antigravity.tar.gz>${pkgname}-${version}_amd64.tar.gz"
+	checksum=3dd223202cb07dc4ec6ae52fb0e3c4f63d52e6d34e0de28cfcbda8f86f053d5a
+	;;
+aarch64)
+	distfiles="${_repo}/${version}-${_buildver}/linux-arm/Antigravity.tar.gz>${pkgname}-${version}_arm64.tar.gz"
+	checksum=f497c91224f8b2e5de5b018432f3e401dfb1ca715dd995a2848b1c7b017f824c
+	;;
+*)
+	broken="No distfiles available for this target"
+	;;
+esac
+
+
+do_install() {
+	vmkdir opt
+	vcopy "Antigravity-*" opt/antigravity
+	vbin "${FILESDIR}/antigravity.sh" antigravity
+
+	vinstall "${FILESDIR}/antigravity.desktop" 644 usr/share/applications
+	vinstall "${FILESDIR}/antigravity.png" 644 usr/share/pixmaps
+
+	vlicense "${DESTDIR}/opt/antigravity/LICENSES.chromium.html"
+	vlicense "${DESTDIR}/opt/antigravity/LICENSE.electron.txt"
+}
