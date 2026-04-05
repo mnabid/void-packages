@@ -39,6 +39,19 @@ checksum=e8fac565c4d97a2805ebb89991f8fc67329bad74f4999cb3c722fe5848875393
 makedepends+=" kde-plasma-base"
 shlib_requires="KDE_Plasma.${version}"
 
+conf_files="
+ /etc/pam.d/kde
+ /etc/pam.d/kde-fingerprint
+ /etc/pam.d/kde-smartcard
+"
+
+post_install() {
+	vmkdir usr/lib/pam.d
+	vinstall ${FILESDIR}/kde.pam 644 etc/pam.d kde
+	vinstall ${FILESDIR}/kde-fingerprint.pam 644 etc/pam.d kde-fingerprint
+	vinstall ${FILESDIR}/kde-smartcard.pam 644 etc/pam.d kde-smartcard
+}
+
 kscreenlocker-devel_package() {
 	short_desc+=" - development files"
 	depends="${sourcepkg}>=${version}_${revision} qt6-base-devel"
