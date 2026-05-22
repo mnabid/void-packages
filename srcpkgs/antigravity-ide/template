@@ -1,0 +1,50 @@
+# Template file for 'antigravity-ide'
+pkgname=antigravity-ide
+version=2.10.0
+revision=1
+_buildver=5643617398816768
+archs="x86_64 aarch64"
+create_wrksrc=yes
+short_desc="Agentic development platform from Google"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="custom:LicenseRef-Google-Antigravity"
+homepage="https://antigravity.google/"
+repository=nonfree
+restricted=yes
+noshlibprovides=yes
+nostrip=yes
+
+_src="https://dl.google.com/release2/j0qc3/antigravity/stable"
+case "$XBPS_TARGET_MACHINE" in
+x86_64)
+	distfiles="${_src}/${version}-${_buildver}/linux-x64/Antigravity%20IDE.tar.gz>${pkgname}-${version}_amd64.tar.gz"
+	checksum=f95d60362a342e7a19186825b4dde57d5031eb9d1c820519a967ed2fc824d09d
+	;;
+aarch64)
+	distfiles="${_src}/${version}-${_buildver}/linux-arm/Antigravity%20IDE.tar.gz>${pkgname}-${version}_arm64.tar.gz"
+	checksum=78502e6ee178a341126d0836f0b7a1db8c1dbd61428ab80fdee56f48a06066a3
+	;;
+*)
+	broken="No distfiles available for this target"
+	;;
+esac
+
+
+do_install() {
+	vmkdir opt
+	vcopy "Antigravity IDE" opt/antigravity-ide
+	vbin "${FILESDIR}/antigravity-ide.sh" antigravity-ide
+
+	vinstall "${FILESDIR}/antigravity-ide.desktop" 644 usr/share/applications
+	vinstall "${FILESDIR}/antigravity-ide-url-handler.desktop" 644 usr/share/applications
+	vinstall "${FILESDIR}/antigravity-ide.appdata.xml" 644 usr/share/metainfo
+	vinstall "${FILESDIR}/antigravity-ide-workspace.xml" 644 usr/share/mime/packages
+
+	vinstall "Antigravity IDE/resources/app/resources/linux/code.png" 644 usr/share/pixmaps antigravity-ide.png
+	vinstall "Antigravity IDE/resources/completions/bash/antigravity-ide" 644 usr/share/bash-completion/completions
+	vinstall "Antigravity IDE/resources/completions/zsh/_antigravity-ide" 644 usr/share/zsh/site-functions
+	rm -r "${DESTDIR}/opt/antigravity-ide/resources/completions"
+
+	vlicense "${DESTDIR}/opt/antigravity-ide/LICENSES.chromium.html"
+	vlicense "${DESTDIR}/opt/antigravity-ide/resources/app/LICENSE.txt"
+}
