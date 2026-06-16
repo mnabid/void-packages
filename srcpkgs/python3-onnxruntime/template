@@ -1,0 +1,23 @@
+# Template file for 'python3-onnxruntime'
+pkgname=python3-onnxruntime
+version=1.32.0
+revision=1
+archs="x86_64 aarch64"
+create_wrksrc=yes
+depends="python3-numpy python3-packaging python3-protobuf"
+short_desc="Cross-platform, high performance ML inferencing and training accelerator"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT"
+homepage="https://onnxruntime.ai/"
+distfiles="https://files.pythonhosted.org/packages/py3/o/onnxruntime/onnxruntime-${version}-cp314-cp314t-manylinux_2_28_${XBPS_TARGET_MACHINE}.whl>onnxruntime-${version}-${XBPS_TARGET_MACHINE}.zip"
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=b224d11cfaecc95b85bdbd69f1673a984c7879af5823bb3ff377b9cb90b176fc ;;
+	aarch64) checksum=2c4338c899144fd055a86c1d89424001db60e48a474e198c0fd0d1d577e4b663 ;;
+esac
+
+do_install() {
+	vmkdir usr/lib/python3.14/site-packages
+	vcopy onnxruntime usr/lib/python3.14/site-packages
+	vlicense onnxruntime/LICENSE
+}
