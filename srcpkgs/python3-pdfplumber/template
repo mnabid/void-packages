@@ -1,0 +1,17 @@
+# Template file for 'python3-pdfplumber'
+pkgname=python3-pdfplumber
+version=0.11.11
+revision=1
+build_style=python3-pep517
+hostmakedepends="python3-setuptools python3-wheel"
+depends="python3-pdfminer.six python3-Pillow python3-pypdfium2"
+short_desc="Plumb a PDF for information to extract text and tables"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT"
+homepage="https://github.com/jsvine/pdfplumber"
+distfiles="${PYPI_SITE}/p/pdfplumber/pdfplumber-${version}.tar.gz"
+checksum=e38eb7d3a4c822f93067cf6694dcec655f032619f4bd41ebd34f882fc22fbb87
+
+post_install() {
+	vlicense LICENSE.txt
+}
