@@ -1,0 +1,48 @@
+# Template file for 'localsend'
+pkgname=localsend
+version=1.19.1
+revision=1
+archs="x86_64 aarch64"
+depends="xdg-user-dirs"
+short_desc="Open source cross-platform alternative to AirDrop"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="Apache-2.0"
+homepage="https://localsend.org"
+nostrip=yes
+skiprdeps="/opt/localsend_app/lib/libdartjni.so"
+
+case "$XBPS_TARGET_MACHINE" in
+x86_64)
+	distfiles="https://github.com/localsend/localsend/releases/download/v${version}/LocalSend-${version}-linux-x86-64.deb"
+	checksum=18b5973b332144b75470f1a28d51321da33ba698e286211226fe5278a0181ef8
+	;;
+aarch64*)
+	distfiles="https://github.com/localsend/localsend/releases/download/v${version}/LocalSend-${version}-linux-arm-64.deb"
+	checksum=de0d03fa5d00d2769009cb9f5457e25bb5268b4ba721cb55327ba965184d6095
+	;;
+esac
+
+do_install() {
+	vcopy opt .
+
+	# Symlink executable
+	vmkdir usr/bin
+	ln -s /opt/localsend_app/localsend_app "${DESTDIR}/usr/bin/localsend"
+
+	# Install icons
+	vmkdir usr/share/icons
+	vcopy usr/share/icons/hicolor usr/share/icons
+
+	# Rename icons for compatibility with third-party icon themes
+	for res in 128x128 256x256; do
+		mv "${DESTDIR}/usr/share/icons/hicolor/${res}/apps/localsend_app.png" \
+			"${DESTDIR}/usr/share/icons/hicolor/${res}/apps/localsend.png"
+	done
+
+	# Install desktop entry
+	install -Dm644 usr/share/applications/*.desktop \
+		"${DESTDIR}/usr/share/applications/localsend.desktop"
+	vsed -i "${DESTDIR}/usr/share/applications/localsend.desktop" \
+		-e 's|localsend_app|localsend|' \
+		-e '/^Exec=localsend/a StartupWMClass=org.localsend.localsend_app'
+}
