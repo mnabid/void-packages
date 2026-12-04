@@ -1,0 +1,26 @@
+# Template file for 'filmcraft'
+pkgname=filmcraft
+version=0.21.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Non-linear video editor"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/filmcraft"
+changelog="https://github.com/storytold/filmcraft/releases"
+distfiles="https://github.com/storytold/filmcraft/releases/download/v${version}/filmcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d ;;
+	aarch64) checksum=4ecac95cf69162bcf1d6e1b4742ff971754255a2b4ead7754eac2228df20da7e ;;
+esac
+
+do_install() {
+	vbin bin/filmcraft
+	vbin bin/filmcraft-cli
+	vcopy share usr/
+	vlicense share/doc/filmcraft/LICENSE-MIT
+	vlicense share/doc/filmcraft/LICENSE-APACHE
+}
