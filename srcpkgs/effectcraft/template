@@ -1,0 +1,26 @@
+# Template file for 'effectcraft'
+pkgname=effectcraft
+version=0.26.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Motion graphics and visual effects compositor"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/effectcraft"
+changelog="https://github.com/storytold/effectcraft/releases"
+distfiles="https://github.com/storytold/effectcraft/releases/download/v${version}/effectcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=d176035efd5abb0a8b55e387504aa9cf71d00b4fbd562d20f68fadf6fec73757 ;;
+	aarch64) checksum=4a91cf28ab393173e5fee65db7d83b35ca0bf7ac2fa9d1294217603d12973fce ;;
+esac
+
+do_install() {
+	vbin bin/effectcraft
+	vbin bin/effectcraft-cli
+	vcopy share usr/
+	vlicense share/doc/effectcraft/LICENSE-MIT
+	vlicense share/doc/effectcraft/LICENSE-APACHE
+}
