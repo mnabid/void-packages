@@ -1,0 +1,26 @@
+# Template file for 'vectorcraft'
+pkgname=vectorcraft
+version=0.25.2
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Vector graphics and illustration editor"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/vectorcraft"
+changelog="https://github.com/storytold/vectorcraft/releases"
+distfiles="https://github.com/storytold/vectorcraft/releases/download/v${version}/vectorcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=41d607979bdbe012f8cd601ea23762123026a4db0ed4471aaee82d1146331037 ;;
+	aarch64) checksum=2abdb2e96884b3a0ff21716a652544b95e2b14ef6dff8b6e726b475ac3fb3c2a ;;
+esac
+
+do_install() {
+	vbin bin/vectorcraft
+	vbin bin/vectorcraft-cli
+	vcopy share usr/
+	vlicense share/doc/vectorcraft/LICENSE-MIT
+	vlicense share/doc/vectorcraft/LICENSE-APACHE
+}
