@@ -1,0 +1,43 @@
+# Template file for 'handy'
+pkgname=handy
+version=0.10.2
+revision=1
+build_style=cargo
+build_wrksrc="src-tauri"
+configure_args="--features tauri/custom-protocol"
+hostmakedepends="clang cmake nodejs pkg-config shaderc"
+makedepends="alsa-lib-devel gtk-layer-shell-devel libayatana-appindicator-devel
+ libevdev-devel libwebkit2gtk41-devel libXtst-devel openblas-devel
+ openssl-devel SPIRV-Headers sqlite-devel vulkan-loader-devel"
+depends="libayatana-appindicator"
+short_desc="Free, open source, offline speech-to-text application"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT"
+homepage="https://github.com/cjpais/Handy"
+distfiles="https://github.com/cjpais/Handy/archive/refs/tags/v${version}.tar.gz"
+checksum=9cc52dcbd16e6c4a71855b435b1196fb6a5da394c7d23aac81b33e31dd3ea69b
+make_check=no # tests require audio devices, models, and GPU
+
+pre_build() {
+	cd "$wrksrc"
+	npm install --ignore-scripts
+	npm run build
+}
+
+do_install() {
+	vbin "target/${RUST_TARGET}/release/handy"
+
+	vmkdir usr/lib/Handy
+	vcopy "transcribe-libs/*" usr/lib/Handy
+	vcopy resources usr/lib/Handy
+
+	for i in 32 64 128; do
+		vinstall "icons/${i}x${i}.png" 644 \
+			"usr/share/icons/hicolor/${i}x${i}/apps" handy.png
+	done
+	vinstall icons/128x128@2x.png 644 \
+		usr/share/icons/hicolor/256x256/apps handy.png
+
+	vinstall "${FILESDIR}/handy.desktop" 644 usr/share/applications
+	vlicense ../LICENSE
+}
