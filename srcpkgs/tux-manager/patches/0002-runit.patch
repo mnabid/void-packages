@@ -1,0 +1,1080 @@
+diff --git a/src/TuxManager.pro b/src/TuxManager.pro
+index 5d47d1c..2689654 100644
+--- a/src/TuxManager.pro
++++ b/src/TuxManager.pro
+@@ -50,6 +50,7 @@ SOURCES += \
+     os/servicemodel.cpp \
+     os/servicefilterproxy.cpp \
+     os/servicehelper.cpp \
++    os/runitbackend.cpp \
+     perf/graphwidget.cpp \
+     perf/sidepanelitem.cpp \
+     perf/sidepanel.cpp \
+@@ -107,6 +108,7 @@ HEADERS += \
+     os/servicemodel.h \
+     os/servicefilterproxy.h \
+     os/servicehelper.h \
++    os/runitbackend.h \
+     perf/graphwidget.h \
+     perf/sidepanelitem.h \
+     perf/sidepanel.h \
+diff --git a/src/os/runitbackend.cpp b/src/os/runitbackend.cpp
+new file mode 100644
+index 0000000..9452fcd
+--- /dev/null
++++ b/src/os/runitbackend.cpp
+@@ -0,0 +1,670 @@
++/*
++ * Tux Manager - Linux system monitor
++ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "runitbackend.h"
++#include "../logger.h"
++
++#include <QDateTime>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QHash>
++#include <QProcess>
++#include <QSet>
++#include <QStandardPaths>
++
++#include <cstdlib>
++#include <dirent.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++using namespace OS;
++
++namespace
++{
++    // djb TAI64 Unix epoch offset: 2^62 + 10
++    constexpr quint64 kTai64UnixEpoch = 4611686018427387914ULL;
++
++    struct ProcChild
++    {
++        pid_t      pid { 0 };
++        pid_t      ppid { 0 };
++        char       state { '?' };
++        quint64    startTimeTicks { 0 };
++        QByteArray comm;
++    };
++
++    struct RunsvdirInstance
++    {
++        pid_t   pid { 0 };
++        uid_t   uid { 0 };
++        QString serviceDir;
++        QString logText;
++    };
++
++    struct ProcSnapshot
++    {
++        double                               uptimeSec { 0.0 };
++        long                                 clkTck { 100 };
++        QList<RunsvdirInstance>              runsvdirs;
++        QHash<pid_t, QHash<QString, pid_t>>  runsvByDirPid; // runsvdir pid -> (service name -> runsv pid)
++        QHash<pid_t, QList<ProcChild>>       childrenByPpid;
++    };
++
++    long cachedClkTck()
++    {
++        static long s_clkTck = ::sysconf(_SC_CLK_TCK);
++        if (s_clkTck <= 0)
++            s_clkTck = 100L;
++        return s_clkTck;
++    }
++
++    double readSystemUptimeSec()
++    {
++        QFile f("/proc/uptime");
++        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
++            return 0.0;
++        const QList<QByteArray> parts = f.readLine().trimmed().split(' ');
++        return parts.isEmpty() ? 0.0 : parts.first().toDouble();
++    }
++
++    QList<QByteArray> readProcCmdlineArgs(pid_t pid)
++    {
++        QFile f(QString("/proc/%1/cmdline").arg(pid));
++        if (!f.open(QIODevice::ReadOnly))
++            return {};
++        const QByteArray raw = f.readAll();
++        QList<QByteArray> args;
++        int start = 0;
++        for (int i = 0; i < raw.size(); ++i)
++        {
++            if (raw.at(i) == '\0')
++            {
++                if (i > start)
++                    args.append(raw.mid(start, i - start));
++                start = i + 1;
++            }
++        }
++        if (start < raw.size())
++            args.append(raw.mid(start));
++        return args;
++    }
++
++    QString findSvExecutable()
++    {
++        QString exe = QStandardPaths::findExecutable("sv");
++        if (!exe.isEmpty())
++            return exe;
++        return QStandardPaths::findExecutable("sv", { "/usr/bin", "/bin", "/usr/sbin", "/sbin" });
++    }
++
++    QString svVerbForAction(ServiceHelper::UnitAction action)
++    {
++        switch (action)
++        {
++            case ServiceHelper::UnitAction::Start:           return "start";
++            case ServiceHelper::UnitAction::Stop:            return "stop";
++            case ServiceHelper::UnitAction::Restart:         return "restart";
++            case ServiceHelper::UnitAction::Reload:          return "reload";
++            case ServiceHelper::UnitAction::TryRestart:      return "try-restart";
++            case ServiceHelper::UnitAction::ReloadOrRestart: return "force-reload";
++        }
++        return {};
++    }
++
++    QString formatDuration(qint64 seconds)
++    {
++        if (seconds < 0)
++            return {};
++        if (seconds < 60)
++            return QString("%1s").arg(seconds);
++        const qint64 minutes = seconds / 60;
++        if (minutes < 60)
++            return QString("%1m %2s").arg(minutes).arg(seconds % 60);
++        const qint64 hours = minutes / 60;
++        if (hours < 24)
++            return QString("%1h %2m").arg(hours).arg(minutes % 60);
++        const qint64 days = hours / 24;
++        return QString("%1d %2h").arg(days).arg(hours % 24);
++    }
++
++    QString findFirstExistingDir(const QStringList &candidates)
++    {
++        for (const QString &path : candidates)
++        {
++            if (QFileInfo(path).isDir())
++                return path;
++        }
++        return {};
++    }
++
++    QString inferServicePoolDir(const QString &activeServiceDir)
++    {
++        // Infer the distro's available-services pool (e.g. /etc/sv on Void/Debian,
++        // /etc/runit/sv on Artix) from symlink targets inside the active service dir.
++        const QDir activeDir(activeServiceDir);
++        if (activeDir.exists())
++        {
++            const QFileInfoList entries = activeDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
++            for (const QFileInfo &fi : entries)
++            {
++                if (!fi.isSymLink())
++                    continue;
++                const QString target = fi.symLinkTarget();
++                if (target.isEmpty())
++                    continue;
++                const QString parentDir = QFileInfo(target).absolutePath();
++                if (!parentDir.isEmpty() && parentDir != activeDir.canonicalPath() && QFileInfo(parentDir).isDir())
++                    return parentDir;
++            }
++        }
++        return findFirstExistingDir({ "/etc/sv", "/etc/runit/sv" });
++    }
++
++    bool isLikelyLogger(const ProcChild &child)
++    {
++        if (child.comm == "svlogd" || child.comm == "vlogger" || child.comm == "multilog" || child.comm == "logger")
++            return true;
++        // User services (e.g. turnstile pipewire) sometimes use a tiny cat/sh pipe logger.
++        if (child.comm == "cat")
++        {
++            const QList<QByteArray> args = readProcCmdlineArgs(child.pid);
++            if (!args.isEmpty() && args.first().contains("log"))
++                return true;
++        }
++        return false;
++    }
++
++    QString extractFatalLogForService(const QString &runsvdirLog, const QString &serviceName)
++    {
++        if (runsvdirLog.isEmpty() || serviceName.isEmpty())
++            return {};
++
++        const QString marker = QString("runsv %1: fatal: ").arg(serviceName);
++        const int idx = runsvdirLog.lastIndexOf(marker);
++        if (idx < 0)
++            return {};
++
++        QString msg = runsvdirLog.mid(idx + marker.size());
++        const int lineEnd = msg.indexOf('\n');
++        if (lineEnd >= 0)
++            msg = msg.left(lineEnd);
++        return msg.trimmed();
++    }
++
++    ProcSnapshot captureProcSnapshot()
++    {
++        ProcSnapshot snap;
++        snap.uptimeSec = readSystemUptimeSec();
++        snap.clkTck = cachedClkTck();
++
++        DIR *dir = ::opendir("/proc");
++        if (!dir)
++            return snap;
++
++        QList<ProcChild> allProcs;
++        QHash<pid_t, ProcChild> runsvProcs;
++
++        struct dirent *ent = nullptr;
++        while ((ent = ::readdir(dir)) != nullptr)
++        {
++            if (ent->d_name[0] < '0' || ent->d_name[0] > '9')
++                continue;
++
++            char *endPtr = nullptr;
++            const long parsedPid = std::strtol(ent->d_name, &endPtr, 10);
++            if (!endPtr || *endPtr != '\0' || parsedPid <= 0)
++                continue;
++
++            const pid_t pid = static_cast<pid_t>(parsedPid);
++            QFile statFile(QString("/proc/%1/stat").arg(pid));
++            if (!statFile.open(QIODevice::ReadOnly | QIODevice::Text))
++                continue;
++
++            const QByteArray statData = statFile.readAll().trimmed();
++            statFile.close();
++
++            const int commStart = statData.indexOf('(');
++            const int commEnd = statData.lastIndexOf(')');
++            if (commStart < 0 || commEnd <= commStart)
++                continue;
++
++            const QByteArray comm = statData.mid(commStart + 1, commEnd - commStart - 1);
++            const QList<QByteArray> fields = statData.mid(commEnd + 2).split(' ');
++            if (fields.size() < 20)
++                continue;
++
++            ProcChild proc;
++            proc.pid = pid;
++            proc.ppid = static_cast<pid_t>(fields[1].toLong());
++            proc.state = fields[0].isEmpty() ? '?' : fields[0].at(0);
++            proc.startTimeTicks = fields[19].toULongLong();
++            proc.comm = comm;
++
++            if (comm == "runsvdir")
++            {
++                RunsvdirInstance inst;
++                inst.pid = pid;
++                struct stat st{};
++                if (::stat(QString("/proc/%1").arg(pid).toLocal8Bit().constData(), &st) == 0)
++                    inst.uid = st.st_uid;
++
++                const QList<QByteArray> args = readProcCmdlineArgs(pid);
++                for (int i = 1; i < args.size(); ++i)
++                {
++                    const QString arg = QString::fromUtf8(args.at(i));
++                    if (arg == "-P")
++                        continue;
++                    if (arg.startsWith("log:"))
++                    {
++                        inst.logText = arg.mid(4).trimmed();
++                        break;
++                    }
++                    if (inst.serviceDir.isEmpty())
++                        inst.serviceDir = arg;
++                }
++                if (!inst.serviceDir.isEmpty())
++                    snap.runsvdirs.append(inst);
++            } else if (comm == "runsv")
++            {
++                runsvProcs.insert(pid, proc);
++            } else
++            {
++                allProcs.append(proc);
++            }
++        }
++        ::closedir(dir);
++
++        for (auto it = runsvProcs.constBegin(); it != runsvProcs.constEnd(); ++it)
++        {
++            const QList<QByteArray> args = readProcCmdlineArgs(it.key());
++            if (args.size() >= 2)
++            {
++                const QString svcName = QString::fromUtf8(args.at(1));
++                snap.runsvByDirPid[it.value().ppid].insert(svcName, it.key());
++            }
++        }
++
++        for (const ProcChild &proc : allProcs)
++        {
++            if (runsvProcs.contains(proc.ppid))
++                snap.childrenByPpid[proc.ppid].append(proc);
++        }
++
++        return snap;
++    }
++
++    bool readSuperviseStatusFile(const QString &servicePath, RunitBackend::SuperviseStatus &out)
++    {
++        QFile statusFile(servicePath + "/supervise/status");
++        if (!statusFile.open(QIODevice::ReadOnly))
++            return false;
++        const QByteArray bytes = statusFile.read(20);
++        statusFile.close();
++        return RunitBackend::ParseSuperviseStatus(bytes, out);
++    }
++
++    ServiceHelper::ServiceRecord buildSupervisedRecord(const QString      &serviceName,
++                                                       const QString      &servicePath,
++                                                       bool                isUserService,
++                                                       pid_t               runsvPid,
++                                                       const QString      &runsvdirLog,
++                                                       const ProcSnapshot &snap)
++    {
++        ServiceHelper::ServiceRecord rec;
++        rec.unit = isUserService ? QString("%1 (user)").arg(serviceName) : serviceName;
++        rec.target = servicePath;
++        rec.loadState = "enabled";
++
++        const bool hasLogger = QFileInfo::exists(servicePath + "/log/run");
++        const bool normallyDown = QFileInfo::exists(servicePath + "/down");
++        const bool hasRunScript = QFileInfo::exists(servicePath + "/run");
++
++        QStringList detailParts;
++
++        RunitBackend::SuperviseStatus st;
++        if (readSuperviseStatusFile(servicePath, st))
++        {
++            // Tier 1: exact state from 20-byte supervise/status
++            if (st.state == 1)
++            {
++                rec.activeState = "active";
++                rec.subState = st.paused ? "paused" : "running";
++            } else if (st.state == 2)
++            {
++                rec.activeState = "deactivating";
++                rec.subState = "finish";
++            } else
++            {
++                rec.activeState = "inactive";
++                rec.subState = "down";
++            }
++
++            if (st.pid > 0)
++                detailParts.append(QString("PID %1").arg(st.pid));
++            if (st.uptimeSec >= 0)
++                detailParts.append(QString("%1 %2").arg(st.state == 1 ? "up" : "down", formatDuration(st.uptimeSec)));
++            if (st.want == 'u' && st.state == 0)
++                detailParts.append("want up");
++            else if (st.want == 'd' && st.state == 1)
++                detailParts.append("want down");
++        } else
++        {
++            // Tier 2: non-root fallback via /proc + filesystem (supervise/ is often 0700 root:root)
++            // shortcut: cannot distinguish brief ./finish transitions or custom-named loggers without supervise/status; upgrade only if a privileged helper is added
++            const QList<ProcChild> children = (runsvPid > 0) ? snap.childrenByPpid.value(runsvPid) : QList<ProcChild>{};
++            const ProcChild *mainChild = nullptr;
++
++            for (const ProcChild &c : children)
++            {
++                if (hasLogger && isLikelyLogger(c))
++                    continue;
++                mainChild = &c;
++                break;
++            }
++
++            if (mainChild)
++            {
++                rec.activeState = "active";
++                rec.subState = (mainChild->state == 'T' || mainChild->state == 't') ? "paused" : "running";
++                detailParts.append(QString("PID %1").arg(mainChild->pid));
++                if (snap.uptimeSec > 0.0 && snap.clkTck > 0)
++                {
++                    const qint64 upSec = qMax<qint64>(
++                        0,
++                        static_cast<qint64>(snap.uptimeSec - (static_cast<double>(mainChild->startTimeTicks) / static_cast<double>(snap.clkTck))));
++                    detailParts.append(QString("up %1").arg(formatDuration(upSec)));
++                }
++            } else
++            {
++                const QString fatalMsg = extractFatalLogForService(runsvdirLog, serviceName);
++                if (!hasRunScript || !fatalMsg.isEmpty())
++                {
++                    rec.activeState = "failed";
++                    rec.subState = "error";
++                    detailParts.append(!fatalMsg.isEmpty() ? fatalMsg : QObject::tr("missing ./run script"));
++                } else if (runsvPid <= 0)
++                {
++                    rec.activeState = "inactive";
++                    rec.subState = "not-supervised";
++                } else
++                {
++                    rec.activeState = "inactive";
++                    rec.subState = "down";
++                }
++            }
++        }
++
++        if (normallyDown)
++            detailParts.append("normally down");
++
++        rec.description = detailParts.join(", ");
++        return rec;
++    }
++} // namespace
++
++bool RunitBackend::IsAvailable(QString *reason)
++{
++    const bool hasRuntime = !findFirstExistingDir({ "/run/runit", "/var/service", "/run/runit/service", "/etc/service", "/service" }).isEmpty();
++    if (!hasRuntime)
++    {
++        const ProcSnapshot snap = captureProcSnapshot();
++        if (snap.runsvdirs.isEmpty())
++        {
++            if (reason)
++                *reason = QObject::tr("runit runtime directory not present");
++            return false;
++        }
++    }
++
++    if (findSvExecutable().isEmpty())
++    {
++        if (reason)
++            *reason = QObject::tr("sv binary not found");
++        return false;
++    }
++
++    if (reason)
++        reason->clear();
++    return true;
++}
++
++bool RunitBackend::ParseSuperviseStatus(const QByteArray &data, SuperviseStatus &out, qint64 nowEpochSec)
++{
++    if (data.size() < 20)
++        return false;
++
++    quint64 tai64 = 0;
++    for (int i = 0; i < 8; ++i)
++        tai64 = (tai64 << 8) | static_cast<quint8>(data.at(i));
++
++    const qint64 now = (nowEpochSec >= 0) ? nowEpochSec : QDateTime::currentSecsSinceEpoch();
++    if (tai64 >= kTai64UnixEpoch)
++    {
++        const qint64 startEpoch = static_cast<qint64>(tai64 - kTai64UnixEpoch);
++        out.uptimeSec = qMax<qint64>(0, now - startEpoch);
++    } else
++    {
++        out.uptimeSec = -1;
++    }
++
++    const quint32 rawPid = static_cast<quint8>(data.at(12))
++                         | (static_cast<quint32>(static_cast<quint8>(data.at(13))) << 8)
++                         | (static_cast<quint32>(static_cast<quint8>(data.at(14))) << 16)
++                         | (static_cast<quint32>(static_cast<quint8>(data.at(15))) << 24);
++    out.pid = static_cast<pid_t>(rawPid);
++    out.paused = (data.at(16) != 0);
++    out.want = data.at(17);
++    out.gotTerm = (data.at(18) != 0);
++    out.state = static_cast<quint8>(data.at(19));
++    return true;
++}
++
++bool RunitBackend::ListServices(QList<ServiceHelper::ServiceRecord> &records, QString *error)
++{
++    records.clear();
++
++    const ProcSnapshot snap = captureProcSnapshot();
++    const uid_t myUid = ::getuid();
++
++    QString systemServiceDir;
++    pid_t systemRunsvdirPid = 0;
++    QString systemRunsvdirLog;
++    QList<RunsvdirInstance> userRunsvdirs;
++
++    for (const RunsvdirInstance &inst : snap.runsvdirs)
++    {
++        if (inst.uid == 0 && systemRunsvdirPid == 0)
++        {
++            systemRunsvdirPid = inst.pid;
++            systemRunsvdirLog = inst.logText;
++            if (QFileInfo(inst.serviceDir).isDir())
++                systemServiceDir = inst.serviceDir;
++        } else if (inst.uid == myUid && myUid != 0)
++        {
++            userRunsvdirs.append(inst);
++        }
++    }
++
++    if (systemServiceDir.isEmpty())
++        systemServiceDir = findFirstExistingDir({ "/var/service", "/run/runit/service", "/etc/service", "/service" });
++
++    // System enabled services (from active runsvdir directory)
++    QSet<QString> enabledSystemServices;
++    const QDir sysDir(systemServiceDir);
++    if (!systemServiceDir.isEmpty() && sysDir.exists())
++    {
++        const QHash<QString, pid_t> runsvMap = snap.runsvByDirPid.value(systemRunsvdirPid);
++        const QFileInfoList entries = sysDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
++        for (const QFileInfo &fi : entries)
++        {
++            const QString name = fi.fileName();
++            if (name.startsWith('.'))
++                continue;
++            enabledSystemServices.insert(name);
++            records.append(buildSupervisedRecord(name,
++                                                 fi.absoluteFilePath(),
++                                                 false,
++                                                 runsvMap.value(name, 0),
++                                                 systemRunsvdirLog,
++                                                 snap));
++        }
++    }
++
++    // Disabled / available system services (inferred from symlink targets or standard pool dirs)
++    const QString poolDirPath = inferServicePoolDir(systemServiceDir);
++    const QDir poolDir(poolDirPath);
++    if (!poolDirPath.isEmpty() && poolDir.exists())
++    {
++        const QFileInfoList entries = poolDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
++        for (const QFileInfo &fi : entries)
++        {
++            const QString name = fi.fileName();
++            if (name.startsWith('.') || enabledSystemServices.contains(name))
++                continue;
++
++            ServiceHelper::ServiceRecord rec;
++            rec.unit = name;
++            rec.loadState = "disabled";
++            rec.activeState = "inactive";
++            rec.subState = "dead";
++            records.append(rec);
++        }
++    }
++
++    // User-maintained services (e.g. turnstile ~/.config/service or personal runsvdir)
++    QSet<QString> seenUserPaths;
++    for (const RunsvdirInstance &userInst : userRunsvdirs)
++    {
++        const QDir userDir(userInst.serviceDir);
++        if (!userDir.exists())
++            continue;
++
++        const QHash<QString, pid_t> runsvMap = snap.runsvByDirPid.value(userInst.pid);
++        const QFileInfoList entries = userDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
++        for (const QFileInfo &fi : entries)
++        {
++            const QString name = fi.fileName();
++            if (name.startsWith('.'))
++                continue;
++
++            const QString canonical = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
++            if (seenUserPaths.contains(canonical))
++                continue;
++            seenUserPaths.insert(canonical);
++
++            records.append(buildSupervisedRecord(name,
++                                                 fi.absoluteFilePath(),
++                                                 true,
++                                                 runsvMap.value(name, 0),
++                                                 userInst.logText,
++                                                 snap));
++        }
++    }
++
++    if (error)
++        error->clear();
++    return true;
++}
++
++bool RunitBackend::ManageService(const QString &servicePath, ServiceHelper::UnitAction action, QString *error)
++{
++    if (error)
++        error->clear();
++
++    if (servicePath.isEmpty() || !QFileInfo::exists(servicePath))
++    {
++        if (error)
++            *error = QObject::tr("Service directory not found: %1").arg(servicePath);
++        return false;
++    }
++
++    const QString verb = svVerbForAction(action);
++    if (verb.isEmpty())
++    {
++        if (error)
++            *error = QObject::tr("Invalid service action");
++        return false;
++    }
++
++    const QString svExe = findSvExecutable();
++    if (svExe.isEmpty())
++    {
++        if (error)
++            *error = QObject::tr("sv binary not found");
++        return false;
++    }
++
++    const QString controlPipe = servicePath + "/supervise/control";
++    const bool directControl = (::geteuid() == 0) || (::access(controlPipe.toLocal8Bit().constData(), W_OK) == 0);
++
++    QString program = svExe;
++    QStringList args { verb, servicePath };
++    int timeoutMs = 15000;
++
++    if (!directControl)
++    {
++        const QString pkexec = QStandardPaths::findExecutable("pkexec");
++        if (pkexec.isEmpty())
++        {
++            if (error)
++                *error = QObject::tr("Root privileges or pkexec are required to manage system runit services");
++            return false;
++        }
++        program = pkexec;
++        args.prepend(svExe);
++        timeoutMs = kSystemctlManageTimeoutMs;
++    }
++
++    LOG_DEBUG(QString("Managing runit service %1: %2 %3").arg(servicePath, program, args.join(' ')));
++
++    QProcess proc;
++    proc.start(program, args);
++    if (!proc.waitForStarted(1000))
++    {
++        if (error)
++            *error = QObject::tr("Failed to start %1").arg(program);
++        return false;
++    }
++
++    if (!proc.waitForFinished(timeoutMs))
++    {
++        proc.kill();
++        proc.waitForFinished(200);
++        if (error)
++            *error = QObject::tr("%1 timed out").arg(program);
++        return false;
++    }
++
++    const QString stdoutText = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
++    const QString stderrText = QString::fromUtf8(proc.readAllStandardError()).trimmed();
++    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
++    {
++        if (error)
++        {
++            *error = !stderrText.isEmpty() ? stderrText : stdoutText;
++            if (error->isEmpty())
++                *error = QObject::tr("sv %1 %2 failed (exit %3)").arg(verb, servicePath, QString::number(proc.exitCode()));
++        }
++        LOG_DEBUG(QString("runit action failed for %1: exit=%2 stderr=%3 stdout=%4")
++                      .arg(servicePath, QString::number(proc.exitCode()), stderrText, stdoutText));
++        return false;
++    }
++
++    return true;
++}
+diff --git a/src/os/runitbackend.h b/src/os/runitbackend.h
+new file mode 100644
+index 0000000..66f32c3
+--- /dev/null
++++ b/src/os/runitbackend.h
+@@ -0,0 +1,60 @@
++/*
++ * Tux Manager - Linux system monitor
++ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef OS_RUNITBACKEND_H
++#define OS_RUNITBACKEND_H
++
++#include "servicehelper.h"
++
++#include <QByteArray>
++#include <QList>
++#include <QString>
++
++#include <sys/types.h>
++
++namespace OS
++{
++    class RunitBackend
++    {
++        public:
++            struct SuperviseStatus
++            {
++                pid_t  pid { 0 };
++                qint64 uptimeSec { -1 };
++                bool   paused { false };
++                char   want { 0 };
++                bool   gotTerm { false };
++                quint8 state { 0 }; // 0 = down, 1 = run, 2 = finish
++            };
++
++            static bool IsAvailable(QString *reason = nullptr);
++            static bool ParseSuperviseStatus(const QByteArray &data,
++                                             SuperviseStatus  &out,
++                                             qint64            nowEpochSec = -1);
++            static bool ListServices(QList<ServiceHelper::ServiceRecord> &records,
++                                     QString                             *error = nullptr);
++            static bool ManageService(const QString             &servicePath,
++                                      ServiceHelper::UnitAction  action,
++                                      QString                   *error = nullptr);
++
++        private:
++            RunitBackend() = delete;
++    };
++} // namespace OS
++
++#endif // OS_RUNITBACKEND_H
+diff --git a/src/os/service.cpp b/src/os/service.cpp
+index 985e58f..b5eda62 100644
+--- a/src/os/service.cpp
++++ b/src/os/service.cpp
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "service.h"
++#include "runitbackend.h"
+ #include "servicehelper.h"
+ 
+ #include <QRegularExpression>
+@@ -28,13 +29,37 @@ QList<Service> Service::LoadAll(QString *error)
+     QList<Service> out;
+ 
+     QString reason;
+-    if (!ServiceHelper::IsSystemdAvailable(&reason))
++    const ServiceHelper::Backend backend = ServiceHelper::DetectBackend(&reason);
++    if (backend == ServiceHelper::Backend::None)
+     {
+         if (error)
+             *error = reason;
+         return out;
+     }
+ 
++    if (backend == ServiceHelper::Backend::Runit)
++    {
++        QList<ServiceHelper::ServiceRecord> rows;
++        if (!RunitBackend::ListServices(rows, error))
++            return out;
++
++        out.reserve(rows.size());
++        for (const auto &r : rows)
++        {
++            Service s;
++            s.Unit = r.unit;
++            s.Target = r.target;
++            s.Description = r.description;
++            s.LoadState = r.loadState;
++            s.ActiveState = r.activeState;
++            s.SubState = r.subState;
++            out.append(s);
++        }
++        if (error)
++            error->clear();
++        return out;
++    }
++
+     QList<ServiceHelper::ServiceRecord> rows;
+     if (ServiceHelper::ListServicesViaSystemdDbus(rows, error))
+     {
+@@ -43,6 +68,7 @@ QList<Service> Service::LoadAll(QString *error)
+         {
+             Service s;
+             s.Unit = r.unit;
++            s.Target = r.target.isEmpty() ? r.unit : r.target;
+             s.Description = r.description;
+             s.LoadState = r.loadState;
+             s.ActiveState = r.activeState;
+@@ -90,6 +116,7 @@ QList<Service> Service::LoadAll(QString *error)
+ 
+         Service s;
+         s.Unit        = m.captured(1);
++        s.Target      = s.Unit;
+         s.LoadState   = m.captured(2);
+         s.ActiveState = m.captured(3);
+         s.SubState    = m.captured(4);
+diff --git a/src/os/service.h b/src/os/service.h
+index 05ce4a8..9ac8b01 100644
+--- a/src/os/service.h
++++ b/src/os/service.h
+@@ -28,8 +28,9 @@ namespace OS
+     class Service
+     {
+         public:
+-            QString Unit;         ///< e.g. ssh.service
+-            QString LoadState;    ///< loaded/not-found/...
++            QString Unit;         ///< e.g. ssh.service or NetworkManager
++            QString Target;       ///< management target (systemd unit or runit service path; empty if not manageable)
++            QString LoadState;    ///< loaded/not-found/enabled/disabled/...
+             QString ActiveState;  ///< active/inactive/failed/...
+             QString SubState;     ///< running/exited/dead/...
+             QString Description;
+diff --git a/src/os/servicehelper.cpp b/src/os/servicehelper.cpp
+index be26e07..9c03bdd 100644
+--- a/src/os/servicehelper.cpp
++++ b/src/os/servicehelper.cpp
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "servicehelper.h"
++#include "runitbackend.h"
+ #include "../logger.h"
+ 
+ #include <dlfcn.h>
+@@ -132,6 +133,29 @@ namespace
+     }
+ } // namespace
+ 
++ServiceHelper::Backend ServiceHelper::DetectBackend(QString *reason)
++{
++    QString systemdReason;
++    if (IsSystemdAvailable(&systemdReason))
++    {
++        if (reason)
++            reason->clear();
++        return Backend::Systemd;
++    }
++
++    QString runitReason;
++    if (RunitBackend::IsAvailable(&runitReason))
++    {
++        if (reason)
++            reason->clear();
++        return Backend::Runit;
++    }
++
++    if (reason)
++        *reason = QObject::tr("systemd: %1; runit: %2").arg(systemdReason, runitReason);
++    return Backend::None;
++}
++
+ bool ServiceHelper::IsSystemdAvailable(QString *reason)
+ {
+     const QString exe = QStandardPaths::findExecutable("systemctl");
+@@ -291,6 +315,7 @@ bool ServiceHelper::ListServicesViaSystemdDbus(QList<ServiceRecord> &records, QS
+ 
+         ServiceRecord rec;
+         rec.unit = unitName;
++        rec.target = unitName;
+         rec.description = QString::fromLatin1(description ? description : "");
+         rec.loadState = QString::fromLatin1(loadState ? loadState : "");
+         rec.activeState = QString::fromLatin1(activeState ? activeState : "");
+@@ -320,7 +345,11 @@ bool ServiceHelper::ManageUnit(const QString &unit, UnitAction action, QString *
+         error->clear();
+ 
+     QString reason;
+-    if (!IsSystemdAvailable(&reason))
++    const Backend backend = DetectBackend(&reason);
++    if (backend == Backend::Runit)
++        return RunitBackend::ManageService(unit, action, error);
++
++    if (backend != Backend::Systemd)
+     {
+         if (error)
+             *error = reason;
+diff --git a/src/os/servicehelper.h b/src/os/servicehelper.h
+index 85595e7..cc5a9bc 100644
+--- a/src/os/servicehelper.h
++++ b/src/os/servicehelper.h
+@@ -31,6 +31,13 @@ namespace OS
+     class ServiceHelper
+     {
+         public:
++            enum class Backend
++            {
++                None,
++                Systemd,
++                Runit
++            };
++
+             enum class UnitAction
+             {
+                 Start,
+@@ -44,12 +51,14 @@ namespace OS
+             struct ServiceRecord
+             {
+                 QString unit;
++                QString target;
+                 QString description;
+                 QString loadState;
+                 QString activeState;
+                 QString subState;
+             };
+ 
++            static Backend DetectBackend(QString *reason = nullptr);
+             static bool IsSystemdAvailable(QString *reason = nullptr);
+             static bool RunSystemctl(const QStringList &args,
+                                      QString          &stdoutText,
+diff --git a/src/os/servicemodel.cpp b/src/os/servicemodel.cpp
+index 45c5e03..fc8eeed 100644
+--- a/src/os/servicemodel.cpp
++++ b/src/os/servicemodel.cpp
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "servicemodel.h"
++#include "servicehelper.h"
+ 
+ using namespace OS;
+ 
+@@ -87,6 +88,9 @@ QVariant ServiceModel::data(const QModelIndex &index, int role) const
+         }
+     }
+ 
++    if (role == RoleTarget)
++        return s.Target;
++
+     return {};
+ }
+ 
+@@ -103,7 +107,11 @@ QVariant ServiceModel::headerData(int section, Qt::Orientation orientation, int
+         case ColLoad:        return tr("Load");
+         case ColActive:      return tr("Active");
+         case ColSubState:    return tr("SubState");
+-        case ColDescription: return tr("Description");
++        case ColDescription:
++        {
++            static const bool isRunit = (ServiceHelper::DetectBackend() == ServiceHelper::Backend::Runit);
++            return isRunit ? tr("Details") : tr("Description");
++        }
+         default:             return {};
+     }
+ }
+diff --git a/src/os/servicemodel.h b/src/os/servicemodel.h
+index e772ba5..ec30027 100644
+--- a/src/os/servicemodel.h
++++ b/src/os/servicemodel.h
+@@ -30,6 +30,11 @@ namespace OS
+         Q_OBJECT
+ 
+         public:
++            enum Role
++            {
++                RoleTarget = Qt::UserRole + 1
++            };
++
+             enum Column
+             {
+                 ColService = 0,
+diff --git a/src/serviceswidget.cpp b/src/serviceswidget.cpp
+index b2e856a..53455e7 100644
+--- a/src/serviceswidget.cpp
++++ b/src/serviceswidget.cpp
+@@ -35,13 +35,13 @@
+ void ServiceRefreshWorker::fetch(quint64 token)
+ {
+     QString reason;
+-    const bool systemdAvailable = OS::ServiceHelper::IsSystemdAvailable(&reason);
++    const bool serviceManagerAvailable = (OS::ServiceHelper::DetectBackend(&reason) != OS::ServiceHelper::Backend::None);
+     QString error;
+     QList<OS::Service> services;
+-    if (systemdAvailable)
++    if (serviceManagerAvailable)
+         services = OS::Service::LoadAll(&error);
+ 
+-    emit fetched(token, systemdAvailable, reason, services, error);
++    emit fetched(token, serviceManagerAvailable, reason, services, error);
+ }
+ 
+ ServicesWidget::ServicesWidget(QWidget *parent)
+@@ -158,7 +158,7 @@ void ServicesWidget::startRefresh()
+     emit requestRefresh(this->m_refreshToken);
+ }
+ 
+-void ServicesWidget::onRefreshFinished(quint64 token, bool systemdAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error)
++void ServicesWidget::onRefreshFinished(quint64 token, bool serviceManagerAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error)
+ {
+     if (token != this->m_refreshToken)
+         return;
+@@ -174,11 +174,11 @@ void ServicesWidget::onRefreshFinished(quint64 token, bool systemdAvailable, con
+         return;
+     }
+ 
+-    if (!systemdAvailable)
++    if (!serviceManagerAvailable)
+     {
+         this->ui->tableView->setVisible(false);
+         this->ui->unavailableLabel->setVisible(true);
+-        this->ui->unavailableLabel->setText(tr("systemd required (%1)").arg(reason));
++        this->ui->unavailableLabel->setText(tr("No supported service manager available (%1)").arg(reason));
+         this->ui->statusLabel->setText(tr("Services unavailable"));
+     } else if (!error.isEmpty())
+     {
+@@ -340,7 +340,7 @@ QString ServicesWidget::serviceUnitFromSourceIndex(const QModelIndex &sourceInde
+     const QModelIndex unitIndex = sourceIndex.sibling(sourceIndex.row(), OS::ServiceModel::ColService);
+     if (!unitIndex.isValid())
+         return {};
+-    return this->m_model->data(unitIndex, Qt::UserRole).toString();
++    return this->m_model->data(unitIndex, OS::ServiceModel::RoleTarget).toString();
+ }
+ 
+ void ServicesWidget::manageServiceUnit(const QString &unit, OS::ServiceHelper::UnitAction action, const QString &actionLabel)
+diff --git a/src/serviceswidget.h b/src/serviceswidget.h
+index 66e4489..4547d33 100644
+--- a/src/serviceswidget.h
++++ b/src/serviceswidget.h
+@@ -47,7 +47,7 @@ class ServiceRefreshWorker : public QObject
+         void fetch(quint64 token);
+ 
+     signals:
+-        void fetched(quint64 token, bool systemdAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error);
++        void fetched(quint64 token, bool serviceManagerAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error);
+ };
+ 
+ class ServicesWidget : public QWidget
+@@ -63,7 +63,7 @@ class ServicesWidget : public QWidget
+     private slots:
+         void onTimerTick();
+         void onHeaderContextMenu(const QPoint &pos);
+-        void onRefreshFinished(quint64 token, bool systemdAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error);
++        void onRefreshFinished(quint64 token, bool serviceManagerAvailable, const QString &reason, const QList<OS::Service> &services, const QString &error);
+         void onTableContextMenu(const QPoint &pos);
+ 
+     signals:
+diff --git a/src/serviceswidget.ui b/src/serviceswidget.ui
+index ba719c0..e11f65a 100644
+--- a/src/serviceswidget.ui
++++ b/src/serviceswidget.ui
+@@ -69,7 +69,7 @@
+       <bool>false</bool>
+      </property>
+      <property name="text">
+-      <string>systemd required</string>
++      <string>No supported service manager available</string>
+      </property>
+      <property name="alignment">
+       <set>Qt::AlignmentFlag::AlignCenter</set>
