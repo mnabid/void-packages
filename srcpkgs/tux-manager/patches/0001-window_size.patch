@@ -1,0 +1,1328 @@
+diff --git a/.gitignore b/.gitignore
+index bb20a1e..efa3da2 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -19,6 +19,7 @@ src/.qm/
+ 
+ # Build directories
+ build/
++build-appearance-tests/
+ debug/
+ release/
+ *-Debug/
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 38a362d..67d8925 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,3 +1,8 @@
++# 1.1.1
++
++- Tux Manager now fits smaller displays and scrolls through longer performance views.
++- Added settings for system, light, and dark appearance, refresh speed, graph history, and sidebar options.
++
+ # 1.1.0
+   * Added application icons to the process table and tree, with an option to hide them
+   * Process names now appear before PIDs by default, with the tree hierarchy beside names and icons
+diff --git a/README.md b/README.md
+index b44f43c..1410889 100644
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,32 @@ make -j$(nproc)
+ ./tux-manager
+ ```
+ 
++## Settings
++
++Use **Settings → Appearance** to follow the system theme or select **Light** or
++**Dark**. Changes apply immediately to the application and its graphs and are
++remembered between launches. System mode reads the desktop's appearance
++preference through the Settings portal, falling back to the native Qt palette.
++
++The Settings menu also provides refresh intervals and pause, graph history,
++performance sidebar grid and ordering, and custom graph colors. Custom graph
++colors remain in effect when changing appearance; disable **Use custom colors**
++in the color dialog to return to the theme defaults.
++
++## UI regression checks
++
++The appearance checks exercise theme switching and persistence, system preference
++changes, custom colors, refresh pause/resume, and resizing to 640×480. They use a
++temporary configuration directory and do not change your application settings.
++
++```bash
++mkdir -p build-appearance-tests
++cd build-appearance-tests
++qmake ../tests/appearance.pro  # or qmake6
++make -j$(nproc)
++QT_QPA_PLATFORM=offscreen ./appearance-tests
++```
++
+ ## Translating
+ 
+ To test a different UI locale without changing the system settings, override
+diff --git a/debian/changelog b/debian/changelog
+index d8514ed..fa539db 100644
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,11 @@
++tux-manager (1.1.1) unstable; urgency=medium
++
++  * Fit the application to smaller displays and add scrolling to performance details
++  * Add system, light, and dark appearance options and a Settings menu
++  * Add controls for refresh speed, graph history, and performance sidebar options
++
++ -- Petr Bena <petr@bena.rocks>  Tue, 17 Nov 2026 19:23:05 +0800
++
+ tux-manager (1.1.0) unstable; urgency=medium
+ 
+   * Add application icons and improve process names, layout and filtering
+diff --git a/flake.nix b/flake.nix
+index fd1a394..e149dfe 100644
+--- a/flake.nix
++++ b/flake.nix
+@@ -22,7 +22,7 @@
+ 
+         packages.default = pkgs.stdenv.mkDerivation {
+             pname = "tux-manager";
+-            version = "1.1.0";
++            version = "1.1.1";
+             src = ./.;
+             
+             nativeBuildInputs = with pkgs.kdePackages; [ qmake qttools wrapQtAppsHook ];
+diff --git a/packaging/config b/packaging/config
+index 3ef9866..65919a8 100644
+--- a/packaging/config
++++ b/packaging/config
+@@ -5,7 +5,7 @@
+ 
+ # Application metadata
+ APP_NAME="tux-manager"
+-APP_VERSION="1.1.0"
++APP_VERSION="1.1.1"
+ MAINTAINER="Petr Bena <petr@bena.rocks>"
+ DESCRIPTION="Tux Manager - Linux system monitor inspired by Windows Task Manager"
+ APP_HOMEPAGE_URL="https://github.com/benapetr/TuxManager"
+diff --git a/packaging/data/io.github.benapetr.TuxManager.metainfo.xml b/packaging/data/io.github.benapetr.TuxManager.metainfo.xml
+index 5617169..2c7a31d 100644
+--- a/packaging/data/io.github.benapetr.TuxManager.metainfo.xml
++++ b/packaging/data/io.github.benapetr.TuxManager.metainfo.xml
+@@ -35,6 +35,7 @@
+     </screenshot>
+   </screenshots>
+   <releases>
++    <release version="1.1.1" date="2026-11-17"><description><p>Fit the application to smaller displays and add settings for appearance and performance updates.</p></description></release>
+     <release version="1.1.0" date="2026-11-14"/>
+     <release version="1.0.5" date="2026-04-22"/>
+     <release version="1.0.4" date="2026-04-13"/>
+diff --git a/packaging/flatpak/io.github.benapetr.TuxManager.metainfo.xml b/packaging/flatpak/io.github.benapetr.TuxManager.metainfo.xml
+index 791d058..d40bbc3 100644
+--- a/packaging/flatpak/io.github.benapetr.TuxManager.metainfo.xml
++++ b/packaging/flatpak/io.github.benapetr.TuxManager.metainfo.xml
+@@ -20,6 +20,7 @@
+   </developer>
+   <url type="homepage">https://github.com/benapetr/TuxManager</url>
+   <releases>
++    <release version="1.1.1" date="2026-11-17"><description><p>Fit the application to smaller displays and add settings for appearance and performance updates.</p></description></release>
+     <release version="1.1.0" date="2026-11-14" />
+     <release version="1.0.8" date="2026-09-20" />
+     <release version="1.0.7" date="2026-05-31" />
+diff --git a/src/TuxManager.pro b/src/TuxManager.pro
+index 5d47d1c..ff9c888 100644
+--- a/src/TuxManager.pro
++++ b/src/TuxManager.pro
+@@ -1,4 +1,4 @@
+-QT       += core gui
++QT       += core gui dbus
+ 
+ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
+ 
+@@ -29,6 +29,7 @@ SOURCES += \
+     system/network.cpp \
+     system/storage.cpp \
+     system/swap.cpp \
++    ui/thememanager.cpp \
+     ui/widgetstyle.cpp \
+     ui/uihelper.cpp \
+     configuration.cpp \
+@@ -85,6 +86,7 @@ HEADERS += \
+     system/network.h \
+     system/storage.h \
+     system/swap.h \
++    ui/thememanager.h \
+     ui/widgetstyle.h \
+     ui/uihelper.h \
+     configuration.h \
+diff --git a/src/colorscheme.cpp b/src/colorscheme.cpp
+index 6524364..f514896 100644
+--- a/src/colorscheme.cpp
++++ b/src/colorscheme.cpp
+@@ -183,8 +183,8 @@ ColorScheme ColorScheme::DefaultDark()
+     scheme.NetworkTitleColor = scheme.NetworkGraphLineColor;
+     scheme.GpuTitleColor = scheme.GpuGraphLineColor;
+     scheme.MutedTextColor = QColor(0xaa, 0xaa, 0xaa);                   // medium grey
+-    scheme.StatLabelColor = QColor(0x88, 0x88, 0x88);                   // grey
+-    scheme.AxisLabelColor = QColor(0x66, 0x66, 0x66);                   // dark grey
++    scheme.StatLabelColor = QColor(0xbb, 0xbb, 0xbb);                   // light grey
++    scheme.AxisLabelColor = QColor(0xaa, 0xaa, 0xaa);                   // readable on dark backgrounds
+     scheme.MemoryLegendTextColor = QColor(0xaa, 0xaa, 0xaa);            // medium grey
+     scheme.MemoryLegendUsedColor = scheme.MemoryGraphLineColor;
+     scheme.MemoryLegendCompressedColor = QColor(0xaa, 0x66, 0xaa);      // muted purple
+diff --git a/src/configuration.cpp b/src/configuration.cpp
+index 5000364..ad03d75 100644
+--- a/src/configuration.cpp
++++ b/src/configuration.cpp
+@@ -78,6 +78,9 @@ void Configuration::Load()
+     this->ActiveTab      = s.value("Window/ActiveTab", this->ActiveTab).toInt();
+ 
+     // General
++    this->AppearanceMode = s.value("General/AppearanceMode", "system").toString();
++    if (this->AppearanceMode != "light" && this->AppearanceMode != "dark")
++        this->AppearanceMode = "system";
+     this->RefreshRateMs =        s.value("General/RefreshRateMs",        this->RefreshRateMs).toInt();
+     this->RefreshPaused =        s.value("General/RefreshPaused",        this->RefreshPaused).toBool();
+     this->UseCustomColorScheme = s.value("General/UseCustomColorScheme", this->UseCustomColorScheme).toBool();
+@@ -168,6 +171,7 @@ void Configuration::Save()
+     s.setValue("Window/ActiveTab",              this->ActiveTab);
+ 
+     // General
++    s.setValue("General/AppearanceMode",        this->AppearanceMode);
+     s.setValue("General/RefreshRateMs",         this->RefreshRateMs);
+     s.setValue("General/RefreshPaused",         this->RefreshPaused);
+     s.setValue("General/UseCustomColorScheme",  this->UseCustomColorScheme);
+diff --git a/src/configuration.h b/src/configuration.h
+index 24f3764..8430849 100644
+--- a/src/configuration.h
++++ b/src/configuration.h
+@@ -50,6 +50,7 @@ class Configuration : public QObject
+         // ── General ──────────────────────────────────────────────────────────────
+         int RefreshRateMs { 1000 };  ///< How often live data is refreshed (ms)
+         bool RefreshPaused { false }; ///< True when periodic refresh is paused.
++        QString AppearanceMode { "system" }; ///< system, light, or dark.
+         bool UseCustomColorScheme { false };
+         QVariantMap CustomColorScheme;
+         bool IsSuperuser { false };  ///< True when effective UID is 0 (runtime-only).
+@@ -100,6 +101,9 @@ class Configuration : public QObject
+         QStringList PerfSidePanelGroupOrder;
+         QByteArray PerformanceSplitterState;   ///< Saved via QSplitter::saveState()
+ 
++    signals:
++        void RefreshSettingsChanged();
++
+     private:
+         explicit Configuration(QObject *parent = nullptr);
+         ~Configuration() override = default;
+diff --git a/src/globals.h b/src/globals.h
+index a4a5873..9d99a2c 100644
+--- a/src/globals.h
++++ b/src/globals.h
+@@ -19,7 +19,7 @@
+ #ifndef GLOBALS_H
+ #define GLOBALS_H
+ 
+-#define TUX_MANAGER_VERSION_STRING     "1.1.0"
++#define TUX_MANAGER_VERSION_STRING     "1.1.1"
+ #define TUX_MANAGER_PRODUCT_NAME       "TuxManager"
+ 
+ /// Number of historical samples kept per metric (max graph window: 15 min at 1 Hz).
+diff --git a/src/main.cpp b/src/main.cpp
+index bcd4e49..53f4cde 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -19,6 +19,7 @@
+ #include "mainwindow.h"
+ #include "configuration.h"
+ #include "i18n.h"
++#include "ui/thememanager.h"
+ #include "logger.h"
+ #include "globals.h"
+ 
+@@ -103,6 +104,7 @@ int main(int argc, char *argv[])
+ 
+     // ── Bootstrap ─────────────────────────────────────────────────────────────
+     CFG->Load();
++    ThemeManager::Get()->Apply();
+     CFG->ForceGpuDrm = parser.isSet(forceDrmOption);
+ 
+     // Install translations for the system language before any widget is
+diff --git a/src/mainwindow.cpp b/src/mainwindow.cpp
+index f652ac7..d87aad3 100644
+--- a/src/mainwindow.cpp
++++ b/src/mainwindow.cpp
+@@ -19,6 +19,17 @@
+ #include "mainwindow.h"
+ #include "ui_mainwindow.h"
+ #include "configuration.h"
++#include "aboutdialog.h"
++#include "ui/thememanager.h"
++#include "ui/uihelper.h"
++
++#include <QActionGroup>
++#include <QMenuBar>
++#include <QMenu>
++
++#include <QGuiApplication>
++#include <QScreen>
++#include <QtGlobal>
+ 
+ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
+     , ui(new Ui::MainWindow)
+@@ -41,11 +52,45 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
+     this->ui->usersLayout->addWidget(this->m_usersWidget);
+     this->ui->servicesLayout->addWidget(this->m_servicesWidget);
+ 
++    this->setupSettingsMenu();
++    connect(ThemeManager::Get(), &ThemeManager::Changed,
++            this->m_performanceWidget, &PerformanceWidget::ApplyColorScheme);
++
+     // Restore previous window layout
++    bool geometryRestored = false;
+     if (!CFG->WindowGeometry.isEmpty())
+-        this->restoreGeometry(CFG->WindowGeometry);
++        geometryRestored = this->restoreGeometry(CFG->WindowGeometry);
+     if (!CFG->WindowState.isEmpty())
+         this->restoreState(CFG->WindowState);
++
++    // A saved window may have been larger than the current display. Keep both
++    // saved and default geometry within the available screen area.
++    if (!this->isMaximized() && !this->isFullScreen())
++    {
++        QScreen *screen = geometryRestored
++            ? QGuiApplication::screenAt(this->frameGeometry().center())
++            : nullptr;
++        if (!screen)
++            screen = QGuiApplication::primaryScreen();
++
++        if (screen)
++        {
++            const QRect available = screen->availableGeometry();
++            const QSize maxSize(qMax(1, available.width() * 9 / 10),
++                                qMax(1, available.height() * 9 / 10));
++            const QSize boundedSize = this->size().boundedTo(maxSize);
++            const bool sizeChanged = boundedSize != this->size();
++            if (sizeChanged)
++                this->resize(boundedSize);
++
++            if (!geometryRestored || sizeChanged || !available.contains(this->frameGeometry()))
++            {
++                this->move(available.left() + (available.width() - this->width()) / 2,
++                           available.top() + (available.height() - this->height()) / 2);
++            }
++        }
++    }
++
+     this->ui->tabWidget->setCurrentIndex(CFG->ActiveTab);
+     this->updateTabActivity(this->ui->tabWidget->currentIndex());
+ 
+@@ -85,3 +130,50 @@ void MainWindow::updateTabActivity(int index)
+     this->m_usersWidget->SetActive(index == 2);
+     this->m_servicesWidget->SetActive(index == 3);
+ }
++
++void MainWindow::setupSettingsMenu()
++{
++    QMenu *settings = this->menuBar()->addMenu(tr("&Settings"));
++    settings->setObjectName("settingsMenu");
++    QMenu *appearance = settings->addMenu(tr("&Appearance"));
++    auto *group = new QActionGroup(appearance);
++    const QStringList modes { "system", "light", "dark" };
++    const QStringList labels { tr("Follow system"), tr("Light"), tr("Dark") };
++    for (int i = 0; i < modes.size(); ++i)
++    {
++        QAction *action = appearance->addAction(labels.at(i));
++        action->setObjectName("appearance_" + modes.at(i));
++        action->setData(modes.at(i));
++        action->setCheckable(true);
++        action->setChecked(CFG->AppearanceMode == modes.at(i));
++        group->addAction(action);
++    }
++    connect(group, &QActionGroup::triggered, this, [](QAction *action)
++    {
++        ThemeManager::Get()->SetMode(action->data().toString());
++    });
++    connect(appearance, &QMenu::aboutToShow, this, [group]()
++    {
++        for (QAction *action : group->actions())
++            action->setChecked(action->data().toString() == CFG->AppearanceMode);
++    });
++    settings->addAction(tr("Customize graph colors..."), this->m_performanceWidget, &PerformanceWidget::CustomizeColors);
++    settings->addSeparator();
++    UIHelper::AddRefreshIntervalContextMenu(settings);
++    UIHelper::AddGraphWindowContextMenu(settings);
++
++    QMenu *sidebar = settings->addMenu(tr("Performance sidebar"));
++    QAction *grid = sidebar->addAction(tr("Show grid"));
++    grid->setCheckable(true);
++    grid->setChecked(CFG->SidePanelGridEnabled);
++    connect(grid, &QAction::triggered, this->m_performanceWidget, &PerformanceWidget::SetSidePanelGridEnabled);
++    connect(sidebar, &QMenu::aboutToShow, this, [grid]() { grid->setChecked(CFG->SidePanelGridEnabled); });
++    sidebar->addAction(tr("Customize order..."), this->m_performanceWidget, &PerformanceWidget::CustomizeOrder);
++
++    QMenu *help = this->menuBar()->addMenu(tr("&Help"));
++    help->addAction(tr("About TuxManager"), this, [this]()
++    {
++        AboutDialog dialog(this);
++        dialog.exec();
++    });
++}
+diff --git a/src/mainwindow.h b/src/mainwindow.h
+index a130a6d..9ca2618 100644
+--- a/src/mainwindow.h
++++ b/src/mainwindow.h
+@@ -47,6 +47,7 @@ class MainWindow : public QMainWindow
+ 
+     private:
+         void updateTabActivity(int index);
++        void setupSettingsMenu();
+ 
+         Ui::MainWindow *ui;
+ 
+diff --git a/src/performancewidget.cpp b/src/performancewidget.cpp
+index d78a85f..ba09d90 100644
+--- a/src/performancewidget.cpp
++++ b/src/performancewidget.cpp
+@@ -29,20 +29,35 @@
+ #include "perf/sidepanelgroup.h"
+ #include "perf/sidepanelorderdialog.h"
+ #include "ui/uihelper.h"
++#include "ui/thememanager.h"
+ 
+ #include <QAction>
+ #include <QApplication>
++#include <QFrame>
+ #include <QHBoxLayout>
+ #include <QLabel>
+ #include <QMenu>
+ #include <QPalette>
+ #include <QPainter>
+ #include <QRegularExpression>
++#include <QScrollArea>
+ #include <QSplitter>
+ #include <QSplitterHandle>
+ 
+ namespace
+ {
++    QScrollArea *createScrollableDetail(QWidget *detail, QWidget *parent)
++    {
++        auto *scrollArea = new QScrollArea(parent);
++        scrollArea->setFrameShape(QFrame::NoFrame);
++        scrollArea->setWidgetResizable(true);
++        scrollArea->viewport()->setBackgroundRole(QPalette::Window);
++        scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
++        scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
++        scrollArea->setWidget(detail);
++        return scrollArea;
++    }
++
+     class PerformanceSplitterHandle : public QSplitterHandle
+     {
+         public:
+@@ -216,8 +231,9 @@ void PerformanceWidget::setupSidePanel()
+     this->m_cpuItem->SetGraphColor(scheme->CpuGraphLineColor, scheme->CpuGraphFillColor);
+     this->m_cpuItem->SetGraphSource(Metrics::GetCPU()->CpuHistory());
+     this->m_sidePanel->AddItem(this->m_cpuItem);
+-    this->m_stack->addWidget(this->m_cpuDetail);
+-    this->m_detailByItem.insert(this->m_cpuItem, this->m_cpuDetail);
++    QWidget *cpuPage = createScrollableDetail(this->m_cpuDetail, this->m_stack);
++    this->m_stack->addWidget(cpuPage);
++    this->m_detailByItem.insert(this->m_cpuItem, cpuPage);
+ 
+     ////////////////////////////////////////////////////////////////////////////////////////////////////
+     // Memory item
+@@ -226,8 +242,9 @@ void PerformanceWidget::setupSidePanel()
+     this->m_memoryItem->SetGraphColor(scheme->MemoryGraphLineColor, scheme->MemoryGraphFillColor);
+     this->m_memoryItem->SetGraphSource(Metrics::GetMemory()->MemHistory());
+     this->m_sidePanel->AddItem(this->m_memoryItem);
+-    this->m_stack->addWidget(this->m_memDetail);
+-    this->m_detailByItem.insert(this->m_memoryItem, this->m_memDetail);
++    QWidget *memoryPage = createScrollableDetail(this->m_memDetail, this->m_stack);
++    this->m_stack->addWidget(memoryPage);
++    this->m_detailByItem.insert(this->m_memoryItem, memoryPage);
+ 
+     ////////////////////////////////////////////////////////////////////////////////////////////////////
+     // Swap item
+@@ -236,8 +253,9 @@ void PerformanceWidget::setupSidePanel()
+     this->m_swapItem->SetGraphColor(scheme->SwapUsageGraphLineColor, scheme->SwapUsageGraphFillColor);
+     this->m_swapItem->SetGraphSource(Metrics::GetSwap()->SwapUsageHistory());
+     this->m_sidePanel->AddItem(this->m_swapItem);
+-    this->m_stack->addWidget(this->m_swapDetail);
+-    this->m_detailByItem.insert(this->m_swapItem, this->m_swapDetail);
++    QWidget *swapPage = createScrollableDetail(this->m_swapDetail, this->m_stack);
++    this->m_stack->addWidget(swapPage);
++    this->m_detailByItem.insert(this->m_swapItem, swapPage);
+ 
+     this->setupDiskPanels();
+     this->setupNetworkPanels();
+@@ -261,9 +279,10 @@ void PerformanceWidget::setupDiskPanels()
+ 
+         auto *detail = new Perf::DiskDetailWidget(this);
+         detail->SetDisk(i);
+-        this->m_stack->addWidget(detail);
++        QWidget *page = createScrollableDetail(detail, this->m_stack);
++        this->m_stack->addWidget(page);
+         this->m_diskDetails.append(detail);
+-        this->m_detailByItem.insert(item, detail);
++        this->m_detailByItem.insert(item, page);
+     }
+ }
+ 
+@@ -284,9 +303,10 @@ void PerformanceWidget::setupGpuPanels()
+ 
+         auto *detail = new Perf::GpuDetailWidget(this);
+         detail->SetGpu(i);
+-        this->m_stack->addWidget(detail);
++        QWidget *page = createScrollableDetail(detail, this->m_stack);
++        this->m_stack->addWidget(page);
+         this->m_gpuDetails.append(detail);
+-        this->m_detailByItem.insert(item, detail);
++        this->m_detailByItem.insert(item, page);
+     }
+ }
+ 
+@@ -307,9 +327,10 @@ void PerformanceWidget::setupNetworkPanels()
+ 
+         auto *detail = new Perf::NetworkDetailWidget(this);
+         detail->SetNetwork(i);
+-        this->m_stack->addWidget(detail);
++        QWidget *page = createScrollableDetail(detail, this->m_stack);
++        this->m_stack->addWidget(page);
+         this->m_networkDetails.append(detail);
+-        this->m_detailByItem.insert(item, detail);
++        this->m_detailByItem.insert(item, page);
+     }
+ }
+ 
+@@ -489,7 +510,7 @@ void PerformanceWidget::onSidePanelContextMenu(Perf::SidePanelItem * /*item*/, c
+     showGrid->setChecked(CFG->SidePanelGridEnabled);
+ 
+     menu.addSeparator();
+-    UIHelper::AddRefreshIntervalContextMenu(&menu, nullptr, this->m_active);
++    UIHelper::AddRefreshIntervalContextMenu(&menu);
+     UIHelper::AddGraphWindowContextMenu(&menu);
+ 
+     menu.addSeparator();
+@@ -501,43 +522,17 @@ void PerformanceWidget::onSidePanelContextMenu(Perf::SidePanelItem * /*item*/, c
+ 
+     if (picked == customizeOrder)
+     {
+-        SidePanelOrderDialog dialog(sanitizeSidePanelGroupOrder(CFG->PerfSidePanelGroupOrder), this);
+-        if (dialog.exec() != QDialog::Accepted)
+-            return;
+-
+-        CFG->PerfSidePanelGroupOrder = serializeSidePanelGroupOrder(dialog.GetOrder());
+-        this->applySidePanelOrder();
+-        CFG->Save();
++        this->CustomizeOrder();
+         return;
+     }
+-
+     if (picked == customizeColors)
+     {
+-        ColorSchemeDialog dialog(this);
+-        if (dialog.exec() != QDialog::Accepted)
+-            return;
+-
+-        CFG->UseCustomColorScheme = dialog.UseCustomScheme();
+-        const ColorScheme scheme = dialog.BuildScheme();
+-        CFG->CustomColorScheme = scheme.ToVariantMap();
+-
+-        if (CFG->UseCustomColorScheme)
+-            ColorScheme::Install(new ColorScheme(scheme));
+-        else
+-            ColorScheme::Install(new ColorScheme(ColorScheme::DetectDarkMode()
+-                                                 ? ColorScheme::DefaultDark()
+-                                                 : ColorScheme::DefaultLight()));
+-
+-        this->ApplyColorScheme();
+-        CFG->Save();
++        this->CustomizeColors();
+         return;
+     }
+-
+     if (picked == showGrid)
+     {
+-        CFG->SidePanelGridEnabled = showGrid->isChecked();
+-        this->applySidePanelGridEnabled();
+-        CFG->Save();
++        this->SetSidePanelGridEnabled(showGrid->isChecked());
+         return;
+     }
+ 
+@@ -577,6 +572,34 @@ void PerformanceWidget::onSidePanelContextMenu(Perf::SidePanelItem * /*item*/, c
+         this->onProviderUpdated();
+ }
+ 
++void PerformanceWidget::CustomizeOrder()
++{
++    SidePanelOrderDialog dialog(sanitizeSidePanelGroupOrder(CFG->PerfSidePanelGroupOrder), this);
++    if (dialog.exec() != QDialog::Accepted)
++        return;
++    CFG->PerfSidePanelGroupOrder = serializeSidePanelGroupOrder(dialog.GetOrder());
++    this->applySidePanelOrder();
++    CFG->Save();
++}
++
++void PerformanceWidget::CustomizeColors()
++{
++    ColorSchemeDialog dialog(this);
++    if (dialog.exec() != QDialog::Accepted)
++        return;
++    CFG->UseCustomColorScheme = dialog.UseCustomScheme();
++    CFG->CustomColorScheme = dialog.BuildScheme().ToVariantMap();
++    ThemeManager::Get()->Apply();
++    CFG->Save();
++}
++
++void PerformanceWidget::SetSidePanelGridEnabled(bool enabled)
++{
++    CFG->SidePanelGridEnabled = enabled;
++    this->applySidePanelGridEnabled();
++    CFG->Save();
++}
++
+ void PerformanceWidget::ApplyColorScheme()
+ {
+     const ColorScheme *scheme = ColorScheme::GetCurrent();
+diff --git a/src/performancewidget.h b/src/performancewidget.h
+index fac94a0..fdc1c28 100644
+--- a/src/performancewidget.h
++++ b/src/performancewidget.h
+@@ -48,6 +48,9 @@ class PerformanceWidget : public QWidget
+         void SetActive(bool active);
+         bool IsActive() const { return this->m_active; }
+         void ApplyColorScheme();
++        void CustomizeColors();
++        void CustomizeOrder();
++        void SetSidePanelGridEnabled(bool enabled);
+         static PerformanceWidget *Get() { return s_instance; };
+         void onProviderUpdated();
+         void applyGraphWindowSeconds();
+diff --git a/src/processeswidget.cpp b/src/processeswidget.cpp
+index 76edfee..7a24687 100644
+--- a/src/processeswidget.cpp
++++ b/src/processeswidget.cpp
+@@ -71,6 +71,14 @@ ProcessesWidget::ProcessesWidget(OS::ProcessRefreshService *processRefreshServic
+     connect(this->ui->runNewTaskButton, &QPushButton::clicked, this, &ProcessesWidget::runNewTask);
+     connect(this->ui->openTerminalButton, &QPushButton::clicked, this, &ProcessesWidget::openTerminal);
+     connect(this->m_refreshTimer, &QTimer::timeout, this, &ProcessesWidget::onTimerTick);
++    connect(CFG, &Configuration::RefreshSettingsChanged, this, [this]()
++    {
++        this->m_refreshTimer->setInterval(CFG->RefreshRateMs);
++        if (this->m_active && !CFG->RefreshPaused)
++            this->m_refreshTimer->start();
++        else
++            this->m_refreshTimer->stop();
++    });
+     connect(this->m_processRefreshService, &OS::ProcessRefreshService::snapshotReady, this, &ProcessesWidget::onRefreshFinished);
+ 
+     // MainWindow controls active/inactive state based on current top tab.
+@@ -736,7 +744,7 @@ void ProcessesWidget::onTableContextMenu(const QPoint &pos)
+     connect(reniceAction, &QAction::triggered, this, &ProcessesWidget::reniceSelected);
+ 
+     menu.addSeparator();
+-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
++    UIHelper::AddRefreshIntervalContextMenu(&menu);
+     UIHelper::AddGlobalContextMenuItems(&menu, this);
+ 
+     menu.exec(this->ui->tableView->viewport()->mapToGlobal(pos));
+@@ -798,7 +806,7 @@ void ProcessesWidget::onTreeContextMenu(const QPoint &pos)
+     connect(reniceAction, &QAction::triggered, this, &ProcessesWidget::reniceSelected);
+ 
+     menu.addSeparator();
+-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
++    UIHelper::AddRefreshIntervalContextMenu(&menu);
+     UIHelper::AddGlobalContextMenuItems(&menu, this);
+ 
+     menu.exec(this->m_treeView->viewport()->mapToGlobal(pos));
+diff --git a/src/serviceswidget.cpp b/src/serviceswidget.cpp
+index b2e856a..239d337 100644
+--- a/src/serviceswidget.cpp
++++ b/src/serviceswidget.cpp
+@@ -92,6 +92,14 @@ ServicesWidget::ServicesWidget(QWidget *parent)
+     connect(hv, &QHeaderView::customContextMenuRequested, this, &ServicesWidget::onHeaderContextMenu);
+     connect(this->ui->tableView, &QTableView::customContextMenuRequested, this, &ServicesWidget::onTableContextMenu);
+     connect(this->m_refreshTimer, &QTimer::timeout, this, &ServicesWidget::onTimerTick);
++    connect(CFG, &Configuration::RefreshSettingsChanged, this, [this]()
++    {
++        this->m_refreshTimer->setInterval(CFG->RefreshRateMs);
++        if (this->m_active && !CFG->RefreshPaused)
++            this->m_refreshTimer->start();
++        else
++            this->m_refreshTimer->stop();
++    });
+ 
+     this->m_worker->moveToThread(this->m_workerThread);
+     connect(this->m_workerThread, &QThread::finished, this->m_worker, &QObject::deleteLater);
+@@ -318,7 +326,7 @@ void ServicesWidget::onTableContextMenu(const QPoint &pos)
+     });
+ 
+     menu.addSeparator();
+-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
++    UIHelper::AddRefreshIntervalContextMenu(&menu);
+     UIHelper::AddGlobalContextMenuItems(&menu, this);
+ 
+     menu.exec(this->ui->tableView->viewport()->mapToGlobal(pos));
+diff --git a/src/ui/thememanager.cpp b/src/ui/thememanager.cpp
+new file mode 100644
+index 0000000..6bb6dd2
+--- /dev/null
++++ b/src/ui/thememanager.cpp
+@@ -0,0 +1,172 @@
++/*
++ * Tux Manager - Linux system monitor
++ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "thememanager.h"
++#include "../colorscheme.h"
++#include "../configuration.h"
++
++#include <QApplication>
++#include <QDBusConnection>
++#include <QDBusMessage>
++#include <QScopedValueRollback>
++#include <QStyle>
++#include <QStyleFactory>
++#include <QTimer>
++#include <memory>
++
++namespace
++{
++    const QString portalService = QStringLiteral("org.freedesktop.portal.Desktop");
++    const QString portalPath = QStringLiteral("/org/freedesktop/portal/desktop");
++    const QString portalInterface = QStringLiteral("org.freedesktop.portal.Settings");
++
++    QVariant unwrap(QVariant value)
++    {
++        // Older portal Read replies wrap the value in two variants.
++        while (value.userType() == qMetaTypeId<QDBusVariant>())
++            value = value.value<QDBusVariant>().variant();
++        return value;
++    }
++
++    QVariant readPreference(const QString &nameSpace)
++    {
++        for (const QString &method : { QStringLiteral("ReadOne"), QStringLiteral("Read") })
++        {
++            QDBusMessage request = QDBusMessage::createMethodCall(portalService, portalPath, portalInterface, method);
++            request.setArguments({ nameSpace, QStringLiteral("color-scheme") });
++            const QDBusMessage reply = QDBusConnection::sessionBus().call(request, QDBus::Block, 500);
++            if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
++                return unwrap(reply.arguments().first());
++        }
++        return QVariant();
++    }
++
++    QPalette appearancePalette(bool dark)
++    {
++        std::unique_ptr<QStyle> fusion(QStyleFactory::create("Fusion"));
++        QPalette palette = fusion ? fusion->standardPalette() : QPalette();
++        if (!dark)
++            return palette;
++
++        palette.setColor(QPalette::Window, QColor("#292b30"));
++        palette.setColor(QPalette::WindowText, QColor("#eeeeee"));
++        palette.setColor(QPalette::Base, QColor("#202226"));
++        palette.setColor(QPalette::AlternateBase, QColor("#303238"));
++        palette.setColor(QPalette::Text, QColor("#eeeeee"));
++        palette.setColor(QPalette::Button, QColor("#35373d"));
++        palette.setColor(QPalette::ButtonText, QColor("#eeeeee"));
++        palette.setColor(QPalette::BrightText, Qt::white);
++        palette.setColor(QPalette::ToolTipBase, QColor("#35373d"));
++        palette.setColor(QPalette::ToolTipText, QColor("#eeeeee"));
++        palette.setColor(QPalette::Light, QColor("#55585f"));
++        palette.setColor(QPalette::Midlight, QColor("#44474d"));
++        palette.setColor(QPalette::Mid, QColor("#222429"));
++        palette.setColor(QPalette::Dark, QColor("#191b1e"));
++        palette.setColor(QPalette::Shadow, Qt::black);
++        palette.setColor(QPalette::Highlight, QColor("#3478c5"));
++        palette.setColor(QPalette::HighlightedText, Qt::white);
++        palette.setColor(QPalette::Link, QColor("#70b7ff"));
++        palette.setColor(QPalette::LinkVisited, QColor("#c59bff"));
++#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
++        palette.setColor(QPalette::PlaceholderText, QColor("#aaaaaa"));
++#endif
++        for (QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text, QPalette::ButtonText })
++            palette.setColor(QPalette::Disabled, role, QColor("#909399"));
++        palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor("#454851"));
++        palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor("#b5b7bc"));
++        return palette;
++    }
++}
++
++ThemeManager *ThemeManager::Get()
++{
++    static ThemeManager *instance = new ThemeManager(qApp);
++    return instance;
++}
++
++ThemeManager::ThemeManager(QObject *parent) : QObject(parent)
++    , m_systemPalette(QApplication::palette())
++    , m_systemStyle(QApplication::style()->objectName())
++{
++    QDBusConnection::sessionBus().connect(portalService, portalPath, portalInterface, "SettingChanged",
++        this, SLOT(onSettingChanged(QString,QString,QDBusVariant)));
++    this->m_portalPreference = readPreference("org.freedesktop.appearance").toInt();
++    // Some GNOME/Cinnamon portal versions report no standard preference while
++    // exposing the desktop's actual preference in this namespace.
++    this->m_desktopPreference = readPreference("org.gnome.desktop.interface").toString();
++
++    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette &palette)
++    {
++        if (this->m_applying)
++            return;
++        this->m_systemPalette = palette;
++        QTimer::singleShot(0, this, &ThemeManager::Apply);
++    });
++}
++
++bool ThemeManager::systemDark() const
++{
++    if (this->m_portalPreference == 1 || this->m_portalPreference == 2)
++        return this->m_portalPreference == 1;
++    if (this->m_desktopPreference == "prefer-dark" || this->m_desktopPreference == "prefer-light")
++        return this->m_desktopPreference == "prefer-dark";
++    return this->m_systemPalette.color(QPalette::Window).lightness() <= 127;
++}
++
++void ThemeManager::onSettingChanged(const QString &nameSpace, const QString &key, const QDBusVariant &value)
++{
++    if (key != "color-scheme")
++        return;
++    if (nameSpace == "org.freedesktop.appearance")
++        this->m_portalPreference = unwrap(value.variant()).toInt();
++    else if (nameSpace == "org.gnome.desktop.interface")
++        this->m_desktopPreference = unwrap(value.variant()).toString();
++    else
++        return;
++
++    if (CFG->AppearanceMode == "system")
++        this->Apply();
++}
++
++void ThemeManager::SetMode(const QString &mode)
++{
++    CFG->AppearanceMode = (mode == "light" || mode == "dark") ? mode : QStringLiteral("system");
++    this->Apply();
++    CFG->Save();
++}
++
++void ThemeManager::Apply()
++{
++    if (this->m_applying)
++        return;
++    QScopedValueRollback<bool> guard(this->m_applying, true);
++    const bool dark = CFG->AppearanceMode == "dark" || (CFG->AppearanceMode == "system" && this->systemDark());
++    const bool nativeDark = this->m_systemPalette.color(QPalette::Window).lightness() <= 127;
++    const bool useNative = CFG->AppearanceMode == "system" && dark == nativeDark;
++    const QString style = useNative ? this->m_systemStyle : QStringLiteral("fusion");
++    if (QApplication::style()->objectName().compare(style, Qt::CaseInsensitive) != 0)
++        QApplication::setStyle(style);
++    QApplication::setPalette(useNative ? this->m_systemPalette : appearancePalette(dark));
++
++    auto *scheme = new ColorScheme(dark ? ColorScheme::DefaultDark() : ColorScheme::DefaultLight());
++    if (CFG->UseCustomColorScheme)
++        scheme->ApplyVariantMap(CFG->CustomColorScheme);
++    scheme->DarkMode = dark;
++    ColorScheme::Install(scheme);
++    emit this->Changed();
++}
+diff --git a/src/ui/thememanager.h b/src/ui/thememanager.h
+new file mode 100644
+index 0000000..99754aa
+--- /dev/null
++++ b/src/ui/thememanager.h
+@@ -0,0 +1,54 @@
++/*
++ * Tux Manager - Linux system monitor
++ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef UI_THEMEMANAGER_H
++#define UI_THEMEMANAGER_H
++
++#include <QObject>
++#include <QPalette>
++#include <QDBusVariant>
++
++// Applies the application appearance independently of Qt's desktop integration.
++// The portal supplies live system preferences on both Qt 5 and Qt 6.
++class ThemeManager : public QObject
++{
++    Q_OBJECT
++
++    public:
++        static ThemeManager *Get();
++        void Apply();
++        void SetMode(const QString &mode);
++
++    signals:
++        void Changed();
++
++    private slots:
++        void onSettingChanged(const QString &nameSpace, const QString &key, const QDBusVariant &value);
++
++    private:
++        explicit ThemeManager(QObject *parent);
++        bool systemDark() const;
++
++        QPalette m_systemPalette;
++        QString m_systemStyle;
++        int m_portalPreference { 0 };
++        QString m_desktopPreference;
++        bool m_applying { false };
++};
++
++#endif
+diff --git a/src/ui/uihelper.cpp b/src/ui/uihelper.cpp
+index 5b86512..e17b811 100644
+--- a/src/ui/uihelper.cpp
++++ b/src/ui/uihelper.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include <QAbstractItemModel>
+ #include <QAction>
++#include <QActionGroup>
+ #include <QHeaderView>
+ #include <QItemSelectionModel>
+ #include <QLabel>
+@@ -198,81 +199,83 @@ QAction *UIHelper::AddCopyWidgetAction(QMenu *menu, QWidget *widget, const QStri
+     return copyAction;
+ }
+ 
+-void UIHelper::AddRefreshIntervalContextMenu(QMenu *menu, QTimer *timer, bool timerOwnerActive)
++void UIHelper::AddRefreshIntervalContextMenu(QMenu *menu)
+ {
+     QMenu *refreshMenu = menu->addMenu(QObject::tr("Refresh interval"));
+-
+-    QHash<QAction *, int> intervalActions;
+-    intervalActions.clear();
+-
++    refreshMenu->setObjectName("refreshIntervalMenu");
++    auto *group = new QActionGroup(refreshMenu);
+     for (int ms : CFG->RefreshRateAvailableIntervals)
+     {
+-        QAction *a = refreshMenu->addAction(Misc::SimplifyTimeMS(ms));
+-        a->setCheckable(true);
+-        a->setChecked(!CFG->RefreshPaused && CFG->RefreshRateMs == ms);
+-        intervalActions.insert(a, ms);
+-
+-        QObject::connect(a, &QAction::triggered, menu, [ a, intervalActions, timer, timerOwnerActive]()
+-        {          
+-            const int ms = intervalActions.value(a);
+-            CFG->RefreshPaused = false;
+-            CFG->RefreshRateMs = ms;
+-            Metrics::Get()->SetInterval(ms);
+-            PerformanceWidget *pw = PerformanceWidget::Get();
+-            if (pw && pw->IsActive())
+-                pw->onProviderUpdated();
+-
+-            if (timer && timerOwnerActive)
+-                timer->start(ms);
+-        });
++        QAction *action = refreshMenu->addAction(Misc::SimplifyTimeMS(ms));
++        action->setCheckable(true);
++        action->setData(ms);
++        action->setChecked(!CFG->RefreshPaused && CFG->RefreshRateMs == ms);
++        group->addAction(action);
+     }
+-
+     refreshMenu->addSeparator();
++    QAction *paused = refreshMenu->addAction(QObject::tr("Paused"));
++    paused->setCheckable(true);
++    paused->setData(0);
++    paused->setChecked(CFG->RefreshPaused);
++    group->addAction(paused);
+ 
+-    QAction *pausedAction = refreshMenu->addAction(QObject::tr("Paused"));
+-    pausedAction->setCheckable(true);
+-    pausedAction->setChecked(CFG->RefreshPaused);
+-
+-    QObject::connect(pausedAction, &QAction::triggered, menu, [ timer, timerOwnerActive]()
++    QObject::connect(refreshMenu, &QMenu::aboutToShow, refreshMenu, [group]()
+     {
+-        CFG->RefreshPaused = true;
+-        PerformanceWidget *pw = PerformanceWidget::Get();
+-        if (pw && pw->IsActive())
+-            pw->onProviderUpdated();
+-
+-        if (timer && timerOwnerActive)
+-            timer->stop();
++        const int current = CFG->RefreshPaused ? 0 : CFG->RefreshRateMs;
++        for (QAction *action : group->actions())
++            action->setChecked(action->data().toInt() == current);
++    });
++    QObject::connect(group, &QActionGroup::triggered, refreshMenu, [](QAction *action)
++    {
++        const int ms = action->data().toInt();
++        CFG->RefreshPaused = ms == 0;
++        if (ms > 0)
++        {
++            CFG->RefreshRateMs = ms;
++            Metrics::Get()->SetInterval(ms);
++        }
++        emit CFG->RefreshSettingsChanged();
++        if (PerformanceWidget *pw = PerformanceWidget::Get())
++        {
++            if (pw->IsActive())
++                pw->onProviderUpdated();
++        }
++        CFG->Save();
+     });
+ }
+ 
+ void UIHelper::AddGraphWindowContextMenu(QMenu *menu)
+ {
+-    QMenu *timeMenu = menu->addMenu(QObject::tr("Graph time"));
++    QMenu *timeMenu = menu->addMenu(QObject::tr("Graph history"));
++    timeMenu->setObjectName("graphHistoryMenu");
++    auto *group = new QActionGroup(timeMenu);
+     QVector<int> intervals = CFG->DataWindowAvailableIntervals;
+     if (intervals.isEmpty())
+         intervals.append(CFG->PerfGraphWindowSec);
+-    QHash<QAction *, int> graphWindowActions;
+-
+     for (int sec : intervals)
+     {
+-        QAction *a = timeMenu->addAction(Misc::SimplifyTime(sec));
+-        a->setCheckable(true);
+-        a->setChecked(CFG->PerfGraphWindowSec == sec);
+-        graphWindowActions.insert(a, sec);
+-
+-        QObject::connect(a, &QAction::triggered, menu, [=]()
+-        {          
+-            const int requestedWindow = graphWindowActions.value(a);
+-            CFG->PerfGraphWindowSec = requestedWindow;
+-            PerformanceWidget *pw = PerformanceWidget::Get();
+-            if (pw)
+-            {
+-                pw->applyGraphWindowSeconds();
+-                if (pw->IsActive())
+-                    pw->onProviderUpdated();
+-            }
+-        });
++        QAction *action = timeMenu->addAction(Misc::SimplifyTime(sec));
++        action->setCheckable(true);
++        action->setData(sec);
++        action->setChecked(CFG->PerfGraphWindowSec == sec);
++        group->addAction(action);
+     }
++    QObject::connect(timeMenu, &QMenu::aboutToShow, timeMenu, [group]()
++    {
++        for (QAction *action : group->actions())
++            action->setChecked(action->data().toInt() == CFG->PerfGraphWindowSec);
++    });
++    QObject::connect(group, &QActionGroup::triggered, timeMenu, [](QAction *action)
++    {
++        CFG->PerfGraphWindowSec = action->data().toInt();
++        if (PerformanceWidget *pw = PerformanceWidget::Get())
++        {
++            pw->applyGraphWindowSeconds();
++            if (pw->IsActive())
++                pw->onProviderUpdated();
++        }
++        CFG->Save();
++    });
+ }
+ 
+ void UIHelper::AddGraphContextMenuItems(QMenu *menu, QWidget *graphArea)
+diff --git a/src/ui/uihelper.h b/src/ui/uihelper.h
+index 8e791e4..278866c 100644
+--- a/src/ui/uihelper.h
++++ b/src/ui/uihelper.h
+@@ -64,7 +64,7 @@ namespace UIHelper
+     //! Adds a "Graph time" contex menu to an existing menu that gives options to change the timespan of a graph.
+     void AddGraphWindowContextMenu(QMenu *menu);
+     //! Adds a "Refresh interval" contex menu to an existing menu that gives options to change the refresh rate.
+-    void AddRefreshIntervalContextMenu(QMenu *menu, QTimer *timer = nullptr, bool timerOwnerActive = false);
++    void AddRefreshIntervalContextMenu(QMenu *menu);
+     //! Adds a context menu with a Copy action that copies the label text to the clipboard.
+     void EnableCopyLabelContextMenu(QLabel *label);
+     //! Adds a Copy graph action to an existing menu that copies the widget snapshot to the clipboard.
+diff --git a/src/userswidget.cpp b/src/userswidget.cpp
+index f4adb09..1516e66 100644
+--- a/src/userswidget.cpp
++++ b/src/userswidget.cpp
+@@ -97,6 +97,14 @@ UsersWidget::UsersWidget(OS::ProcessRefreshService *processRefreshService, QWidg
+     hv->setSortIndicator(this->m_sortColumn, this->m_sortOrder);
+ 
+     connect(this->m_refreshTimer, &QTimer::timeout, this, &UsersWidget::onTimerTick);
++    connect(CFG, &Configuration::RefreshSettingsChanged, this, [this]()
++    {
++        this->m_refreshTimer->setInterval(CFG->RefreshRateMs);
++        if (this->m_active && !CFG->RefreshPaused)
++            this->m_refreshTimer->start();
++        else
++            this->m_refreshTimer->stop();
++    });
+     connect(this->m_processRefreshService,
+             &OS::ProcessRefreshService::snapshotReady,
+             this,
+@@ -210,7 +218,7 @@ void UsersWidget::onContextMenu(const QPoint &pos)
+         menu.addSeparator();
+     }
+ 
+-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
++    UIHelper::AddRefreshIntervalContextMenu(&menu);
+     UIHelper::AddGlobalContextMenuItems(&menu, this);
+ 
+     menu.exec(this->ui->treeWidget->viewport()->mapToGlobal(pos));
+diff --git a/tests/appearance.pro b/tests/appearance.pro
+new file mode 100644
+index 0000000..6a47df4
+--- /dev/null
++++ b/tests/appearance.pro
+@@ -0,0 +1,17 @@
++# Compile the application widgets into an isolated UI regression test.
++include(../src/TuxManager.pro)
++QT += testlib
++CONFIG += testcase console
++CONFIG -= lrelease embed_translations
++TARGET = appearance-tests
++SOURCES -= main.cpp
++for(file, SOURCES): TEST_SOURCES += $$PWD/../src/$$file
++for(file, HEADERS): TEST_HEADERS += $$PWD/../src/$$file
++for(file, FORMS): TEST_FORMS += $$PWD/../src/$$file
++for(file, RESOURCES): TEST_RESOURCES += $$PWD/../src/$$file
++SOURCES = $$TEST_SOURCES $$PWD/appearance_test.cpp
++HEADERS = $$TEST_HEADERS
++FORMS = $$TEST_FORMS
++RESOURCES = $$TEST_RESOURCES
++TRANSLATIONS =
++INCLUDEPATH += $$PWD/../src
+diff --git a/tests/appearance_test.cpp b/tests/appearance_test.cpp
+new file mode 100644
+index 0000000..e248fac
+--- /dev/null
++++ b/tests/appearance_test.cpp
+@@ -0,0 +1,205 @@
++/*
++ * Tux Manager - Linux system monitor
++ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "mainwindow.h"
++#include "configuration.h"
++#include "colorscheme.h"
++#include "ui/thememanager.h"
++#include <QApplication>
++#include <QAction>
++#include <QMenu>
++#include <QScrollArea>
++#include <QSettings>
++#include <QStyle>
++#include <QTabWidget>
++#include <QTemporaryDir>
++#include <QTest>
++#include <QTimer>
++#include <memory>
++
++class AppearanceTest : public QObject
++{
++    Q_OBJECT
++    private:
++        std::unique_ptr<MainWindow> window;
++
++        void preference(const QString &nameSpace, const QVariant &value)
++        {
++            QVERIFY(QMetaObject::invokeMethod(ThemeManager::Get(), "onSettingChanged", Qt::DirectConnection,
++                Q_ARG(QString, nameSpace), Q_ARG(QString, QString("color-scheme")),
++                Q_ARG(QDBusVariant, QDBusVariant(value))));
++        }
++
++        QAction *interval(int ms)
++        {
++            QMenu *menu = window->findChild<QMenu *>("refreshIntervalMenu");
++            if (!menu)
++                return nullptr;
++            for (QAction *action : menu->actions())
++                if (!action->isSeparator() && action->data().toInt() == ms)
++                    return action;
++            return nullptr;
++        }
++
++    private slots:
++        void initTestCase()
++        {
++            QSettings settings;
++            settings.setValue("Tests/Isolated", true); // Prevent legacy configuration migration.
++            settings.sync();
++            CFG->Load();
++            CFG->RefreshPaused = true;
++            CFG->ForceGpuDrm = true;
++            ThemeManager::Get()->Apply();
++            if (qEnvironmentVariableIsSet("TUX_TEST_EXPECT_SYSTEM_DARK"))
++                QCOMPARE(ColorScheme::DetectDarkMode(), qEnvironmentVariableIntValue("TUX_TEST_EXPECT_SYSTEM_DARK") != 0);
++            window.reset(new MainWindow);
++            window->show();
++            QCoreApplication::processEvents();
++        }
++
++        void appearanceActionsAndPersistence()
++        {
++            for (const QString &mode : { QString("dark"), QString("light"), QString("dark") })
++            {
++                QAction *action = window->findChild<QAction *>("appearance_" + mode);
++                QVERIFY(action);
++                action->trigger();
++                QCoreApplication::processEvents();
++                const bool dark = mode == "dark";
++                QCOMPARE(CFG->AppearanceMode, mode);
++                QCOMPARE(QSettings().value("General/AppearanceMode").toString(), mode);
++                QCOMPARE(ColorScheme::DetectDarkMode(), dark);
++                QCOMPARE(ColorScheme::GetCurrent()->DarkMode, dark);
++                QCOMPARE(window->palette().color(QPalette::Window).lightness() <= 127, dark);
++                const auto areas = window->findChildren<QScrollArea *>();
++                QVERIFY(!areas.isEmpty());
++                for (QScrollArea *area : areas)
++                    QCOMPARE(area->viewport()->palette().color(QPalette::Window).lightness() <= 127, dark);
++            }
++            CFG->AppearanceMode = "light";
++            CFG->Load();
++            QCOMPARE(CFG->AppearanceMode, QString("dark"));
++        }
++
++        void liveSystemPreferenceAndExplicitOverride()
++        {
++            preference("org.freedesktop.appearance", uint(0));
++            preference("org.gnome.desktop.interface", "prefer-dark");
++            window->findChild<QAction *>("appearance_system")->trigger();
++            QVERIFY(ColorScheme::DetectDarkMode());
++            preference("org.gnome.desktop.interface", "prefer-light");
++            QVERIFY(!ColorScheme::DetectDarkMode());
++            // Standard portal preference takes priority over the desktop fallback.
++            preference("org.freedesktop.appearance", uint(1));
++            QVERIFY(ColorScheme::DetectDarkMode());
++            window->findChild<QAction *>("appearance_light")->trigger();
++            preference("org.freedesktop.appearance", uint(1));
++            QVERIFY(!ColorScheme::DetectDarkMode());
++            window->findChild<QAction *>("appearance_system")->trigger();
++            QVERIFY(ColorScheme::DetectDarkMode());
++            preference("org.freedesktop.appearance", QVariant::fromValue(QDBusVariant(uint(2))));
++            QVERIFY(!ColorScheme::DetectDarkMode());
++            // With no preference, recover the native palette, not our last override.
++            preference("org.freedesktop.appearance", uint(0));
++            preference("org.gnome.desktop.interface", "default");
++            QVERIFY(!ColorScheme::DetectDarkMode());
++        }
++
++        void customGraphColorsSurviveAppearanceSwitch()
++        {
++            CFG->UseCustomColorScheme = true;
++            CFG->CustomColorScheme.insert("CpuGraphLineColor", QColor("#123456"));
++            ThemeManager::Get()->SetMode("dark");
++            QCOMPARE(ColorScheme::GetCurrent()->CpuGraphLineColor, QColor("#123456"));
++            QVERIFY(ColorScheme::GetCurrent()->DarkMode);
++            ThemeManager::Get()->SetMode("light");
++            QCOMPARE(ColorScheme::GetCurrent()->CpuGraphLineColor, QColor("#123456"));
++            QVERIFY(!ColorScheme::GetCurrent()->DarkMode);
++            CFG->UseCustomColorScheme = false;
++            ThemeManager::Get()->Apply();
++        }
++
++        void refreshMenuResumesEachTab()
++        {
++            QTabWidget *tabs = window->findChild<QTabWidget *>("tabWidget");
++            QVERIFY(tabs);
++            QVERIFY(interval(0));
++            QVERIFY(interval(500));
++            for (int index : { 0, 2, 3 })
++            {
++                tabs->setCurrentIndex(index);
++                QWidget *owner = index == 0 ? static_cast<QWidget *>(window->findChild<ProcessesWidget *>())
++                    : index == 2 ? static_cast<QWidget *>(window->findChild<UsersWidget *>())
++                                 : static_cast<QWidget *>(window->findChild<ServicesWidget *>());
++                QVERIFY(owner);
++                const auto timers = owner->findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
++                QCOMPARE(timers.size(), 1);
++                interval(0)->trigger();
++                QVERIFY(CFG->RefreshPaused);
++                QVERIFY(!timers.first()->isActive());
++                interval(500)->trigger();
++                QVERIFY(!CFG->RefreshPaused);
++                QVERIFY(timers.first()->isActive());
++                QCOMPARE(timers.first()->interval(), 500);
++                QCOMPARE(QSettings().value("General/RefreshRateMs").toInt(), 500);
++            }
++            interval(0)->trigger();
++        }
++
++        void graphHistoryAndSmallWindow()
++        {
++            QMenu *menu = window->findChild<QMenu *>("graphHistoryMenu");
++            QVERIFY(menu);
++            menu->actions().last()->trigger();
++            QCOMPARE(CFG->PerfGraphWindowSec, 900);
++            QCOMPARE(QSettings().value("Performance/GraphWindowSec").toInt(), 900);
++            window->findChild<QTabWidget *>("tabWidget")->setCurrentIndex(1);
++            window->resize(640, 480);
++            for (const QString &mode : { QString("dark"), QString("light") })
++            {
++                ThemeManager::Get()->SetMode(mode);
++                QCoreApplication::processEvents();
++                QVERIFY(window->width() <= 640);
++                QVERIFY(window->height() <= 480);
++                QVERIFY(window->grab().save("appearance-" + mode + ".png"));
++            }
++        }
++
++        void cleanupTestCase()
++        {
++            window.reset();
++        }
++};
++
++int main(int argc, char **argv)
++{
++    QTemporaryDir config;
++    if (!config.isValid())
++        return 1;
++    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
++    QApplication app(argc, argv);
++    app.setOrganizationName("TuxManagerTests");
++    app.setApplicationName("Appearance");
++    app.setStyle("Fusion");
++    app.setPalette(app.style()->standardPalette());
++    AppearanceTest test;
++    return QTest::qExec(&test, argc, argv);
++}
++
++#include "appearance_test.moc"

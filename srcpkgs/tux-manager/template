@@ -1,0 +1,24 @@
+# Template file for 'tux-manager'
+pkgname=tux-manager
+version=1.1.0
+revision=1
+build_style=qmake
+build_wrksrc=src
+hostmakedepends="qt6-base qt6-tools"
+makedepends="qt6-base-devel qt6-tools-devel"
+depends="hicolor-icon-theme"
+short_desc="Linux Task Manager alternative built with Qt6"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="GPL-3.0-or-later"
+homepage="https://github.com/benapetr/TuxManager"
+distfiles="https://github.com/benapetr/TuxManager/archive/v${version}.tar.gz"
+checksum=d4198fd856a87826f665ec5744cf62c2ae18d4490a9d1182ef5045572fab1f49
+
+do_install() {
+	vbin tux-manager
+	vinstall tux_manager_icon.svg 644 usr/share/icons/hicolor/scalable/apps tux-manager.svg
+
+	vinstall ../packaging/data/io.github.benapetr.TuxManager.desktop 644 usr/share/applications
+	vsed -i "${DESTDIR}/usr/share/applications/io.github.benapetr.TuxManager.desktop" \
+		-e 's/^Icon=.*/Icon=tux-manager/'
+}
