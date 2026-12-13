@@ -1,0 +1,44 @@
+# Template file for 'waynaptics'
+pkgname=waynaptics
+version=0.10.0
+revision=1
+_syn_hash=0055f8a00c2486e18f2d09329d8619c6451008d6
+build_style=cmake
+conf_files="/etc/waynaptics.conf"
+hostmakedepends="pkg-config"
+makedepends="libevdev-devel glib-devel qt6-base-devel"
+short_desc="Synaptics touchpad to PS/2 mouse emulator via uinput"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT"
+homepage="https://github.com/kekekeks/waynaptics"
+distfiles="https://github.com/kekekeks/waynaptics/archive/refs/tags/v${version}.tar.gz
+ https://gitlab.freedesktop.org/xorg/driver/xf86-input-synaptics/-/archive/${_syn_hash}/xf86-input-synaptics-${_syn_hash}.tar.gz"
+checksum="36f077c542953e6a34154cb64dfda42e654d01e3ad963c9d84b0709db42814f3
+ 7449a1118110bdba0785b44d4d36f90809a00b29fa38e95bbd22fd890f3ce546"
+skip_extraction="xf86-input-synaptics-${_syn_hash}.tar.gz"
+
+CFLAGS="-Wno-error=incompatible-pointer-types"
+
+if [ "$CROSS_BUILD" ]; then
+	hostmakedepends+=" qt6-base"
+fi
+
+post_extract() {
+	vsrcextract -C external/xf86-input-synaptics xf86-input-synaptics-${_syn_hash}.tar.gz
+}
+
+post_install() {
+	rm -rf ${DESTDIR}/usr/lib/systemd
+	vconf dist/waynaptics.conf
+	vsv waynaptics
+	vlicense LICENSE.md
+}
+
+waynaptics-config_package() {
+	short_desc+=" - configuration utility"
+	depends="${sourcepkg}>=${version}_${revision}"
+	pkg_install() {
+		vmove usr/bin/waynaptics-config
+		vmove usr/share/applications
+	}
+}

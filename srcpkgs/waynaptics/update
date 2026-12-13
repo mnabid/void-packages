@@ -1,0 +1,2 @@
+site=https://github.com/kekekeks/waynaptics/tags
+pattern="v\K[\d.]+(?=\.tar\.gz)"
