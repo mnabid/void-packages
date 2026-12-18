@@ -1,0 +1,26 @@
+# Template file for 'gridcraft'
+pkgname=gridcraft
+version=0.20.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Spreadsheet and tabular data workspace"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/gridcraft"
+changelog="https://github.com/storytold/gridcraft/releases"
+distfiles="https://github.com/storytold/gridcraft/releases/download/v${version}/gridcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=c990bb81168d50382ac5194b09cb93db4cd37a21ccd517c190f5557f57233165 ;;
+	aarch64) checksum=34afda8d11522185d13c54e2ca9d6d7d28d54be5c1e1894ab90fd928c36bcf53 ;;
+esac
+
+do_install() {
+	vbin bin/gridcraft
+	vbin bin/gridcraft-cli
+	vcopy share usr/
+	vlicense share/doc/gridcraft/LICENSE-MIT
+	vlicense share/doc/gridcraft/LICENSE-APACHE
+}
