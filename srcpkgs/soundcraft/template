@@ -1,0 +1,26 @@
+# Template file for 'soundcraft'
+pkgname=soundcraft
+version=0.21.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Digital audio workstation and sound design tool"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/soundcraft"
+changelog="https://github.com/storytold/soundcraft/releases"
+distfiles="https://github.com/storytold/soundcraft/releases/download/v${version}/soundcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=865c004305f8704fc5568b94a28db6f6ce5c2809a0a3ce34a02f62c07fdacf98 ;;
+	aarch64) checksum=82959ccc812deb78e841d362047f18cd67318a54b3984c7aeb66508e52b6a9e5 ;;
+esac
+
+do_install() {
+	vbin bin/soundcraft
+	vbin bin/soundcraft-cli
+	vcopy share usr/
+	vlicense share/doc/soundcraft/LICENSE-MIT
+	vlicense share/doc/soundcraft/LICENSE-APACHE
+}
