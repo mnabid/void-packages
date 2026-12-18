@@ -1,0 +1,26 @@
+# Template file for 'wordcraft'
+pkgname=wordcraft
+version=0.21.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Document and word processing editor"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/wordcraft"
+changelog="https://github.com/storytold/wordcraft/releases"
+distfiles="https://github.com/storytold/wordcraft/releases/download/v${version}/wordcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=c2528a92a18eed37bd19439323cf86fb67d05088b5c9ef925a5105c2e9b5dde7 ;;
+	aarch64) checksum=ccc5fe7b0b705c13dd7ab136f16a62689f58a7abbd85f3f98da9735488b3b0be ;;
+esac
+
+do_install() {
+	vbin bin/wordcraft
+	vbin bin/wordcraft-cli
+	vcopy share usr/
+	vlicense share/doc/wordcraft/LICENSE-MIT
+	vlicense share/doc/wordcraft/LICENSE-APACHE
+}
