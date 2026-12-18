@@ -1,0 +1,26 @@
+# Template file for 'cadcraft'
+pkgname=cadcraft
+version=0.22.1
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Computer-aided design and 2D drafting application"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/cadcraft"
+changelog="https://github.com/storytold/cadcraft/releases"
+distfiles="https://github.com/storytold/cadcraft/releases/download/v${version}/cadcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=591a1f8041c3142cabd25849e2771823ba9490b6f6a485b18eb8595e5c36cd2b ;;
+	aarch64) checksum=c76d5a5e0151a4beda1fc8464d54de926928a5241eb824a2f3d061ce1140baf9 ;;
+esac
+
+do_install() {
+	vbin bin/cadcraft
+	vbin bin/cadcraft-cli
+	vcopy share usr/
+	vlicense share/doc/cadcraft/LICENSE-MIT
+	vlicense share/doc/cadcraft/LICENSE-APACHE
+}
