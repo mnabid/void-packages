@@ -1,0 +1,27 @@
+# Template file for 'figcraft'
+pkgname=figcraft
+version=0.21.0
+revision=1
+archs="x86_64 aarch64"
+depends="dbus libxkbcommon vulkan-loader xdg-utils"
+short_desc="Interface design and prototyping application"
+maintainer="Nafis <mnabid.25@outlook.com>"
+license="MIT OR Apache-2.0"
+homepage="https://getartcraft.com/apps/figcraft"
+changelog="https://github.com/storytold/figcraft/releases"
+distfiles="https://github.com/storytold/figcraft/releases/download/v${version}/figcraft-${version}-linux-${XBPS_TARGET_MACHINE}.tar.gz"
+nostrip=yes
+
+case "$XBPS_TARGET_MACHINE" in
+	x86_64) checksum=89efe1ee3cfdd1db99afe319428045041509a1dec1e64addcdd3e06662e567b7 ;;
+	aarch64) checksum=f289aa79c0720b2979a54aa8b8886fe1a7b86017c3d3ad086c16c6a6ca5fcd75 ;;
+esac
+
+do_install() {
+	vbin bin/figcraft
+	vbin bin/figcraft-cli
+	vcopy share usr/
+	vlicense share/doc/figcraft/LICENSE-MIT
+	vlicense share/doc/figcraft/LICENSE-APACHE
+}
+
